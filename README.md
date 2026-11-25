@@ -40,3 +40,10 @@ ollama pull qwen2.5:3b
 ```bash
 uv run pytest
 ```
+
+## Bộ dữ liệu đánh giá (Evaluation Benchmark)
+
+Bộ dữ liệu [data/eval/python_dev_v1.json](data/eval/python_dev_v1.json) gồm **32 câu hỏi song ngữ (16 tiếng Việt, 16 tiếng Anh)** dành cho lập trình viên Python, chia 3 nhóm:
+- `coding_execution` (12 câu): Sinh code Python kèm test thực thi tự động.
+- `api_factuality` (10 câu): Hỏi đáp API và tham số thực tế (stdlib, `pydantic`, `httpx`, `pytest`).
+- `trap_abstention` (10 câu): Bẫy hàm/tham số giả, câu hỏi thiếu ngữ cảnh hoặc ngoài phạm vi.

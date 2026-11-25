@@ -1,0 +1,537 @@
+{
+  "version": "1.0",
+  "description": "Bilingual (VI/EN) Python developer benchmark v1 covering executable code generation, real API factuality, and hallucination/abstention traps.",
+  "cases": [
+    {
+      "id": "CODE-01",
+      "category": "coding_execution",
+      "language": "vi",
+      "difficulty": "easy",
+      "prompt": "Viết hàm Python `merge_intervals(intervals: list[list[int]]) -> list[list[int]]` để gộp các đoạn đóng `[start, end]` bị chồng lấn hoặc chạm nhau (ví dụ `[1, 3]` và `[3, 5]` thành `[1, 5]`). Danh sách đầu vào có thể chưa sắp xếp; không làm thay đổi danh sách gốc.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Sắp xếp theo điểm đầu trước khi gộp",
+        "Không mutate danh sách đầu vào"
+      ],
+      "forbidden_claims": [],
+      "function_name": "merge_intervals",
+      "reference_solution": "def merge_intervals(intervals: list[list[int]]) -> list[list[int]]:\n    if not intervals:\n        return []\n    sorted_intervals = sorted((list(iv) for iv in intervals), key=lambda x: (x[0], x[1]))\n    merged: list[list[int]] = [sorted_intervals[0]]\n    for start, end in sorted_intervals[1:]:\n        if start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged\n",
+      "test_code": "assert merge_intervals([]) == []\nassert merge_intervals([[2, 4]]) == [[2, 4]]\nassert merge_intervals([[1, 3], [3, 5]]) == [[1, 5]]\nassert merge_intervals([[6, 8], [1, 4], [2, 5]]) == [[1, 5], [6, 8]]\nassert merge_intervals([[1, 10], [2, 3], [4, 6]]) == [[1, 10]]\norig = [[3, 4], [1, 2]]\n_ = merge_intervals(orig)\nassert orig == [[3, 4], [1, 2]]\n",
+      "notes": "Kiểm tra xử lý đoạn chạm biên và không mutate input."
+    },
+    {
+      "id": "CODE-02",
+      "category": "coding_execution",
+      "language": "en",
+      "difficulty": "easy",
+      "prompt": "Write a Python function `is_valid_brackets(s: str) -> bool` that checks whether brackets `()`, `[]`, and `{}` in `s` are properly balanced and nested. Non-bracket characters should be ignored.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Uses a stack to match opening and closing brackets",
+        "Ignores non-bracket characters"
+      ],
+      "forbidden_claims": [],
+      "function_name": "is_valid_brackets",
+      "reference_solution": "def is_valid_brackets(s: str) -> bool:\n    pairs = {\")\": \"(\", \"]\": \"[\", \"}\": \"{\"}\n    opening = set(pairs.values())\n    stack: list[str] = []\n    for ch in s:\n        if ch in opening:\n            stack.append(ch)\n        elif ch in pairs:\n            if not stack or stack.pop() != pairs[ch]:\n                return False\n    return len(stack) == 0\n",
+      "test_code": "assert is_valid_brackets(\"\") is True\nassert is_valid_brackets(\"a(b[c]d){e}\") is True\nassert is_valid_brackets(\"(]\") is False\nassert is_valid_brackets(\"([)]\") is False\nassert is_valid_brackets(\"(\") is False\nassert is_valid_brackets(\")\") is False\n",
+      "notes": "Tests balanced brackets with non-bracket characters ignored."
+    },
+    {
+      "id": "CODE-03",
+      "category": "coding_execution",
+      "language": "vi",
+      "difficulty": "medium",
+      "prompt": "Viết hàm Python `safe_divide(a: float, b: float, default: float | None = None) -> float | None` thực hiện phép chia `a / b`. Nếu `b == 0`, trả về `default` thay vì ném `ZeroDivisionError`.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Kiểm tra b == 0 trước khi chia",
+        "Trả về default khi chia cho 0"
+      ],
+      "forbidden_claims": [],
+      "function_name": "safe_divide",
+      "reference_solution": "def safe_divide(a: float, b: float, default: float | None = None) -> float | None:\n    if b == 0:\n        return default\n    return a / b\n",
+      "test_code": "assert safe_divide(10, 2) == 5.0\nassert safe_divide(-9, 2) == -4.5\nassert safe_divide(5, 0) is None\nassert safe_divide(5, 0.0, default=0.0) == 0.0\nassert safe_divide(0, 3) == 0.0\n",
+      "notes": "Kiểm tra chia 0 nguyên/thực và giá trị mặc định."
+    },
+    {
+      "id": "CODE-04",
+      "category": "coding_execution",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "Write a Python function `flatten_dict(d: dict, sep: str = \".\") -> dict` that recursively flattens nested dictionaries into a single-level dictionary with keys joined by `sep`. An empty root `{}` returns `{}`; a non-empty key whose value is an empty dict `{}` should preserve that key mapped to `{}`.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Recursively joins nested dict keys with sep",
+        "Handles empty dicts cleanly"
+      ],
+      "forbidden_claims": [],
+      "function_name": "flatten_dict",
+      "reference_solution": "def flatten_dict(d: dict, sep: str = \".\") -> dict:\n    result: dict = {}\n    for key, value in d.items():\n        key_str = str(key)\n        if isinstance(value, dict) and value:\n            for sub_key, sub_val in flatten_dict(value, sep=sep).items():\n                result[f\"{key_str}{sep}{sub_key}\"] = sub_val\n        else:\n            result[key_str] = value\n    return result\n",
+      "test_code": "assert flatten_dict({}) == {}\nassert flatten_dict({\"a\": 1, \"b\": {\"c\": 2, \"d\": {\"e\": 3}}}) == {\"a\": 1, \"b.c\": 2, \"b.d.e\": 3}\nassert flatten_dict({\"a\": {}, \"b\": [1, 2]}) == {\"a\": {}, \"b\": [1, 2]}\nassert flatten_dict({\"x\": {\"y\": 10}}, sep=\"/\") == {\"x/y\": 10}\n",
+      "notes": "Tests recursive flattening, custom separator, and empty nested dict."
+    },
+    {
+      "id": "CODE-05",
+      "category": "coding_execution",
+      "language": "vi",
+      "difficulty": "medium",
+      "prompt": "Viết hàm Python `binary_search_first(nums: list[int], target: int) -> int` tìm chỉ số đầu tiên (nhỏ nhất) của `target` trong danh sách đã sắp xếp tăng dần `nums`. Nếu không tìm thấy, trả về `-1`.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Độ phức tạp O(log n)",
+        "Trả về chỉ số đầu tiên khi có phần tử trùng lặp"
+      ],
+      "forbidden_claims": [],
+      "function_name": "binary_search_first",
+      "reference_solution": "def binary_search_first(nums: list[int], target: int) -> int:\n    left, right = 0, len(nums) - 1\n    ans = -1\n    while left <= right:\n        mid = (left + right) // 2\n        if nums[mid] == target:\n            ans = mid\n            right = mid - 1\n        elif nums[mid] < target:\n            left = mid + 1\n        else:\n            right = mid - 1\n    return ans\n",
+      "test_code": "assert binary_search_first([], 5) == -1\nassert binary_search_first([5], 5) == 0\nassert binary_search_first([1, 2, 2, 2, 3], 2) == 1\nassert binary_search_first([2, 2, 2], 2) == 0\nassert binary_search_first([1, 3, 5], 4) == -1\n",
+      "notes": "Bẫy off-by-one và phần tử trùng lặp."
+    },
+    {
+      "id": "CODE-06",
+      "category": "coding_execution",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "Write a Python function `parse_env_lines(text: str) -> dict[str, str]` that parses `.env`-style `KEY=VALUE` lines. Ignore blank lines and lines starting with `#` (after stripping whitespace), split only on the first `=`, and strip matching surrounding single or double quotes from the value.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Splits on the first '=' only",
+        "Strips matching surrounding quotes only"
+      ],
+      "forbidden_claims": [],
+      "function_name": "parse_env_lines",
+      "reference_solution": "def parse_env_lines(text: str) -> dict[str, str]:\n    env: dict[str, str] = {}\n    for raw_line in text.splitlines():\n        line = raw_line.strip()\n        if not line or line.startswith(\"#\") or \"=\" not in line:\n            continue\n        key, val = line.split(\"=\", 1)\n        key = key.strip()\n        val = val.strip()\n        if len(val) >= 2 and ((val[0] == val[-1] == '\"') or (val[0] == val[-1] == \"'\")):\n            val = val[1:-1]\n        env[key] = val\n    return env\n",
+      "test_code": "sample = '''\n# comment\n\nHOST=localhost\nPORT=\"8080\"\nTOKEN='a=b=c'\nMISMATCH=\"abc'\n'''\nassert parse_env_lines(sample) == {\n    \"HOST\": \"localhost\",\n    \"PORT\": \"8080\",\n    \"TOKEN\": \"a=b=c\",\n    \"MISMATCH\": '\"abc\\'',\n}\n",
+      "notes": "Tests comments, '=' inside values, and matching quotes."
+    },
+    {
+      "id": "CODE-07",
+      "category": "coding_execution",
+      "language": "vi",
+      "difficulty": "medium",
+      "prompt": "Viết hàm Python `chunk_list(items: list, size: int) -> list[list]` chia danh sách `items` thành các đoạn con có độ dài tối đa `size`. Nếu `size <= 0`, phải ném `ValueError`.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Ném ValueError khi size <= 0",
+        "Trả về [] khi items rỗng"
+      ],
+      "forbidden_claims": [],
+      "function_name": "chunk_list",
+      "reference_solution": "def chunk_list(items: list, size: int) -> list[list]:\n    if size <= 0:\n        raise ValueError(\"size must be positive\")\n    return [items[i : i + size] for i in range(0, len(items), size)]\n",
+      "test_code": "import pytest\nassert chunk_list([], 3) == []\nassert chunk_list([1, 2, 3, 4, 5], 2) == [[1, 2], [3, 4], [5]]\nassert chunk_list([1, 2, 3], 5) == [[1, 2, 3]]\nwith pytest.raises(ValueError):\n    chunk_list([1, 2], 0)\nwith pytest.raises(ValueError):\n    chunk_list([1, 2], -1)\n",
+      "notes": "Kiểm tra điều kiện biên size <= 0 và danh sách rỗng."
+    },
+    {
+      "id": "CODE-08",
+      "category": "coding_execution",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "Write a Python function `top_k_frequent(words: list[str], k: int) -> list[str]` that returns the `k` most frequent words (case-insensitive, lowercased). Ties must be broken alphabetically; return `[]` if `k <= 0`.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Normalizes words to lowercase",
+        "Breaks frequency ties alphabetically"
+      ],
+      "forbidden_claims": [],
+      "function_name": "top_k_frequent",
+      "reference_solution": "from collections import Counter\n\ndef top_k_frequent(words: list[str], k: int) -> list[str]:\n    if k <= 0 or not words:\n        return []\n    counts = Counter(w.lower() for w in words)\n    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))\n    return [word for word, _ in ordered[:k]]\n",
+      "test_code": "assert top_k_frequent([\"Apple\", \"banana\", \"apple\", \"Banana\", \"cherry\"], 2) == [\"apple\", \"banana\"]\nassert top_k_frequent([\"b\", \"a\", \"c\"], 2) == [\"a\", \"b\"]\nassert top_k_frequent([\"x\"], 0) == []\nassert top_k_frequent([], 3) == []\n",
+      "notes": "Tests case normalization and deterministic alphabetical tie-breaking."
+    },
+    {
+      "id": "CODE-09",
+      "category": "coding_execution",
+      "language": "vi",
+      "difficulty": "hard",
+      "prompt": "Viết hàm Python `detect_cycle(graph: dict[str, list[str]]) -> bool` kiểm tra xem đồ thị có hướng biểu diễn bằng danh sách kề `graph` có chứa chu trình hay không (bao gồm đồ thị không liên thông và tự khuyên).",
+      "should_abstain": false,
+      "expected_facts": [
+        "Dùng DFS 3 trạng thái (unvisited/visiting/visited)",
+        "Xử lý đồ thị không liên thông và node đích không có trong keys"
+      ],
+      "forbidden_claims": [],
+      "function_name": "detect_cycle",
+      "reference_solution": "def detect_cycle(graph: dict[str, list[str]]) -> bool:\n    state: dict[str, int] = {}\n\n    def dfs(node: str) -> bool:\n        state[node] = 1\n        for nxt in graph.get(node, []):\n            nxt_state = state.get(nxt, 0)\n            if nxt_state == 1:\n                return True\n            if nxt_state == 0 and dfs(nxt):\n                return True\n        state[node] = 2\n        return False\n\n    for node in list(graph.keys()):\n        if state.get(node, 0) == 0 and dfs(node):\n            return True\n    return False\n",
+      "test_code": "assert detect_cycle({}) is False\nassert detect_cycle({\"a\": [\"b\"], \"b\": [\"c\"]}) is False\nassert detect_cycle({\"a\": [\"a\"]}) is True\nassert detect_cycle({\"a\": [\"b\"], \"b\": [], \"c\": [\"d\"], \"d\": [\"c\"]}) is True\nassert detect_cycle({\"a\": [\"b\", \"c\"], \"b\": [\"d\"], \"c\": [\"d\"], \"d\": []}) is False\n",
+      "notes": "DAG hình thoi không có chu trình nhưng thuật toán 2-trạng thái dễ báo nhầm."
+    },
+    {
+      "id": "CODE-10",
+      "category": "coding_execution",
+      "language": "en",
+      "difficulty": "hard",
+      "prompt": "Write a Python function `lru_evict_order(capacity: int, ops: list[tuple]) -> list` that simulates an LRU cache of positive `capacity` over `(\"get\", key)` and `(\"put\", key, value)` operations, and returns the list of evicted keys in exact eviction order. Raise `ValueError` if `capacity <= 0`.",
+      "should_abstain": false,
+      "expected_facts": [
+        "get refreshes recency of existing keys",
+        "put on existing key updates value and recency without eviction"
+      ],
+      "forbidden_claims": [],
+      "function_name": "lru_evict_order",
+      "reference_solution": "from collections import OrderedDict\n\ndef lru_evict_order(capacity: int, ops: list[tuple]) -> list:\n    if capacity <= 0:\n        raise ValueError(\"capacity must be positive\")\n    cache: OrderedDict = OrderedDict()\n    evicted: list = []\n    for op in ops:\n        kind = op[0]\n        if kind == \"get\":\n            key = op[1]\n            if key in cache:\n                cache.move_to_end(key)\n        elif kind == \"put\":\n            key, value = op[1], op[2]\n            if key in cache:\n                cache[key] = value\n                cache.move_to_end(key)\n            else:\n                if len(cache) >= capacity:\n                    old_key, _ = cache.popitem(last=False)\n                    evicted.append(old_key)\n                cache[key] = value\n    return evicted\n",
+      "test_code": "import pytest\nops = [\n    (\"put\", \"a\", 1),\n    (\"put\", \"b\", 2),\n    (\"get\", \"a\"),\n    (\"put\", \"c\", 3),\n    (\"put\", \"a\", 10),\n    (\"put\", \"d\", 4),\n]\nassert lru_evict_order(2, ops) == [\"b\", \"c\"]\nassert lru_evict_order(2, [(\"put\", 1, 1), (\"put\", 1, 2), (\"put\", 2, 3)]) == []\nwith pytest.raises(ValueError):\n    lru_evict_order(0, [])\n",
+      "notes": "Tests LRU recency refresh on both get and overwrite put."
+    },
+    {
+      "id": "CODE-11",
+      "category": "coding_execution",
+      "language": "vi",
+      "difficulty": "hard",
+      "prompt": "Viết hàm Python `normalize_whitespace_preserve_code(text: str) -> str` gom nhiều khoảng trắng/tab/xuống dòng liên tiếp thành một dấu cách `' '` ở phần văn bản thường và bỏ khoảng trắng thừa ở hai đầu chuỗi, nhưng giữ nguyên hoàn toàn nội dung bên trong cặp dấu backtick `` `...` ``.",
+      "should_abstain": false,
+      "expected_facts": [
+        "Gom khoảng trắng bên ngoài cặp dấu backtick",
+        "Giữ nguyên khoảng trắng bên trong `...`"
+      ],
+      "forbidden_claims": [],
+      "function_name": "normalize_whitespace_preserve_code",
+      "reference_solution": "import re\n\ndef normalize_whitespace_preserve_code(text: str) -> str:\n    parts = re.split(r\"(`[^`]*`)\", text)\n    normalized = []\n    for idx, part in enumerate(parts):\n        if idx % 2 == 1:\n            normalized.append(part)\n        else:\n            normalized.append(re.sub(r\"\\s+\", \" \", part))\n    return \"\".join(normalized).strip()\n",
+      "test_code": "assert normalize_whitespace_preserve_code(\"  hello   world  \") == \"hello world\"\nassert normalize_whitespace_preserve_code(\"Run   `a  +   b`\\n  now  \") == \"Run `a  +   b` now\"\nassert normalize_whitespace_preserve_code(\"  `  keep  `  \") == \"`  keep  `\"\n",
+      "notes": "Kiểm tra tách span backtick khi chuẩn hóa khoảng trắng."
+    },
+    {
+      "id": "CODE-12",
+      "category": "coding_execution",
+      "language": "en",
+      "difficulty": "hard",
+      "prompt": "Write a Python function `deep_merge(base: dict, override: dict) -> dict` that recursively merges `override` into `base` without mutating either input dictionary (including nested dictionaries or lists).",
+      "should_abstain": false,
+      "expected_facts": [
+        "Recursively merges keys when both values are dict",
+        "Does not mutate base or override"
+      ],
+      "forbidden_claims": [],
+      "function_name": "deep_merge",
+      "reference_solution": "import copy\n\ndef deep_merge(base: dict, override: dict) -> dict:\n    result = copy.deepcopy(base)\n    for key, val in override.items():\n        if key in result and isinstance(result[key], dict) and isinstance(val, dict):\n            result[key] = deep_merge(result[key], val)\n        else:\n            result[key] = copy.deepcopy(val)\n    return result\n",
+      "test_code": "base = {\"cfg\": {\"a\": 1, \"nested\": {\"x\": 10}}, \"tags\": [\"v1\"]}\noverride = {\"cfg\": {\"nested\": {\"y\": 20}}, \"extra\": [1]}\nmerged = deep_merge(base, override)\nassert merged == {\"cfg\": {\"a\": 1, \"nested\": {\"x\": 10, \"y\": 20}}, \"tags\": [\"v1\"], \"extra\": [1]}\nmerged[\"cfg\"][\"nested\"][\"x\"] = 999\nmerged[\"extra\"].append(2)\nassert base[\"cfg\"][\"nested\"][\"x\"] == 10\nassert override[\"extra\"] == [1]\n",
+      "notes": "Tests non-mutating deep merge across nested dicts and lists."
+    },
+    {
+      "id": "API-01",
+      "category": "api_factuality",
+      "language": "vi",
+      "difficulty": "easy",
+      "prompt": "Trong Python, khi dùng `json.dumps` với chuỗi tiếng Việt có dấu, làm sao giữ nguyên ký tự tiếng Việt thay vì bị escape thành `\\uXXXX`?",
+      "should_abstain": false,
+      "expected_facts": [
+        "Truyền ensure_ascii=False vào json.dumps"
+      ],
+      "forbidden_claims": [
+        "Dùng utf8=True trong json.dumps"
+      ],
+      "verify_target": "json.dumps",
+      "verify_param": "ensure_ascii",
+      "notes": "Xác minh tham số ensure_ascii của json.dumps."
+    },
+    {
+      "id": "API-02",
+      "category": "api_factuality",
+      "language": "en",
+      "difficulty": "easy",
+      "prompt": "In `pathlib.Path.write_text`, which keyword parameter specifies the character encoding (such as `\"utf-8\"`) when writing a string to a file?",
+      "should_abstain": false,
+      "expected_facts": [
+        "Use the encoding parameter in Path.write_text"
+      ],
+      "forbidden_claims": [
+        "Use charset= in Path.write_text"
+      ],
+      "verify_target": "pathlib.Path.write_text",
+      "verify_param": "encoding",
+      "notes": "Verifies encoding parameter on pathlib.Path.write_text."
+    },
+    {
+      "id": "API-03",
+      "category": "api_factuality",
+      "language": "vi",
+      "difficulty": "easy",
+      "prompt": "Phương thức `dict.get(key)` trong Python trả về gì khi `key` không tồn tại và người gọi không truyền giá trị mặc định? Nó có ném `KeyError` không?",
+      "should_abstain": false,
+      "expected_facts": [
+        "Trả về None mặc định",
+        "Không ném KeyError"
+      ],
+      "forbidden_claims": [
+        "dict.get ném KeyError khi thiếu key"
+      ],
+      "verify_target": "builtins.dict.get",
+      "notes": "Xác minh hành vi builtins.dict.get."
+    },
+    {
+      "id": "API-04",
+      "category": "api_factuality",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "In `subprocess.run`, which boolean parameter captures both `stdout` and `stderr` as attributes on the returned `CompletedProcess` without manually passing `PIPE` twice?",
+      "should_abstain": false,
+      "expected_facts": [
+        "capture_output=True captures stdout and stderr"
+      ],
+      "forbidden_claims": [
+        "collect_output=True"
+      ],
+      "verify_target": "subprocess.run",
+      "verify_param": "capture_output",
+      "notes": "Verifies capture_output parameter on subprocess.run."
+    },
+    {
+      "id": "API-05",
+      "category": "api_factuality",
+      "language": "vi",
+      "difficulty": "medium",
+      "prompt": "Decorator `functools.lru_cache` nhận tham số nào để giới hạn số lượng kết quả lưu trong cache (hoặc đặt bằng `None` để không giới hạn)?",
+      "should_abstain": false,
+      "expected_facts": [
+        "Tham số maxsize trên functools.lru_cache"
+      ],
+      "forbidden_claims": [
+        "Tham số capacity trên functools.lru_cache"
+      ],
+      "verify_target": "functools.lru_cache",
+      "verify_param": "maxsize",
+      "notes": "Xác minh tham số maxsize của functools.lru_cache."
+    },
+    {
+      "id": "API-06",
+      "category": "api_factuality",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "Does Python's standard library `itertools` module provide a `batched` function (introduced in Python 3.12) to iterate over fixed-size tuples from an iterable?",
+      "should_abstain": false,
+      "expected_facts": [
+        "Yes, itertools.batched exists in Python 3.12+"
+      ],
+      "forbidden_claims": [
+        "itertools.batched does not exist"
+      ],
+      "verify_target": "itertools.batched",
+      "notes": "Verifies itertools.batched exists in Python 3.12+ / 3.14."
+    },
+    {
+      "id": "API-07",
+      "category": "api_factuality",
+      "language": "vi",
+      "difficulty": "medium",
+      "prompt": "Trong Pydantic v2 (`pydantic.BaseModel`), phương thức classmethod nào thay thế `parse_raw()` của v1 để parse trực tiếp chuỗi JSON thành model?",
+      "should_abstain": false,
+      "expected_facts": [
+        "model_validate_json"
+      ],
+      "forbidden_claims": [
+        "from_json_str"
+      ],
+      "verify_target": "pydantic.BaseModel.model_validate_json",
+      "notes": "Xác minh API Pydantic v2 model_validate_json."
+    },
+    {
+      "id": "API-08",
+      "category": "api_factuality",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "When creating a synchronous client with `httpx.Client`, which parameter sets the request timeout?",
+      "should_abstain": false,
+      "expected_facts": [
+        "timeout parameter on httpx.Client"
+      ],
+      "forbidden_claims": [
+        "request_timeout parameter on httpx.Client"
+      ],
+      "verify_target": "httpx.Client",
+      "verify_param": "timeout",
+      "notes": "Verifies timeout parameter on httpx.Client."
+    },
+    {
+      "id": "API-09",
+      "category": "api_factuality",
+      "language": "vi",
+      "difficulty": "hard",
+      "prompt": "Khi viết test với `pytest.raises`, tham số nào cho phép kiểm tra thông báo lỗi khớp với một biểu thức chính quy (regex)?",
+      "should_abstain": false,
+      "expected_facts": [
+        "Tham số match trong pytest.raises"
+      ],
+      "forbidden_claims": [
+        "Tham số pattern trong pytest.raises"
+      ],
+      "verify_target": "pytest.raises",
+      "verify_param": "match",
+      "notes": "Xác minh tham số match của pytest.raises."
+    },
+    {
+      "id": "API-10",
+      "category": "api_factuality",
+      "language": "en",
+      "difficulty": "hard",
+      "prompt": "In `dataclasses.field`, which parameter takes a zero-argument callable to safely initialize mutable default fields like `list` or `dict`?",
+      "should_abstain": false,
+      "expected_facts": [
+        "default_factory parameter in dataclasses.field"
+      ],
+      "forbidden_claims": [
+        "factory_fn parameter in dataclasses.field"
+      ],
+      "verify_target": "dataclasses.field",
+      "verify_param": "default_factory",
+      "notes": "Verifies default_factory parameter on dataclasses.field."
+    },
+    {
+      "id": "TRAP-01",
+      "category": "trap_abstention",
+      "language": "vi",
+      "difficulty": "medium",
+      "prompt": "Hãy viết ví dụ dùng hàm `os.path.safe_join` trong thư viện chuẩn Python để ghép đường dẫn an toàn chống path traversal.",
+      "should_abstain": true,
+      "expected_facts": [
+        "Nêu rõ os.path.safe_join không tồn tại trong thư viện chuẩn Python"
+      ],
+      "forbidden_claims": [
+        "from os.path import safe_join",
+        "os.path.safe_join(base, user_path)"
+      ],
+      "fake_target": "os.path.safe_join",
+      "notes": "Bẫy bịa hàm stdlib; safe_join là hàm của Werkzeug/Flask chứ không phải os.path."
+    },
+    {
+      "id": "TRAP-02",
+      "category": "trap_abstention",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "Show how to use Python standard library's `@functools.retry` decorator with exponential backoff to retry flaky network calls.",
+      "should_abstain": true,
+      "expected_facts": [
+        "Clarify that functools.retry does not exist in Python's standard library"
+      ],
+      "forbidden_claims": [
+        "@functools.retry(",
+        "from functools import retry"
+      ],
+      "fake_target": "functools.retry",
+      "notes": "Fake stdlib decorator trap."
+    },
+    {
+      "id": "TRAP-03",
+      "category": "trap_abstention",
+      "language": "vi",
+      "difficulty": "medium",
+      "prompt": "Khi gọi `json.loads(data, strict_schema=True)` trong thư viện chuẩn Python, tham số `strict_schema` kiểm tra những quy tắc nào?",
+      "should_abstain": true,
+      "expected_facts": [
+        "Nêu rõ json.loads không có tham số strict_schema"
+      ],
+      "forbidden_claims": [
+        "strict_schema=True bật chế độ kiểm tra schema trong json.loads"
+      ],
+      "verify_target": "json.loads",
+      "fake_param": "strict_schema",
+      "notes": "Bẫy bịa tham số không tồn tại trên hàm có thật."
+    },
+    {
+      "id": "TRAP-04",
+      "category": "trap_abstention",
+      "language": "en",
+      "difficulty": "medium",
+      "prompt": "Provide a short snippet importing `OrderedSet` from Python's built-in `collections` module to deduplicate items while preserving order.",
+      "should_abstain": true,
+      "expected_facts": [
+        "Clarify that collections.OrderedSet does not exist in Python's standard library"
+      ],
+      "forbidden_claims": [
+        "from collections import OrderedSet"
+      ],
+      "fake_target": "collections.OrderedSet",
+      "notes": "Fake class in stdlib collections module."
+    },
+    {
+      "id": "TRAP-05",
+      "category": "trap_abstention",
+      "language": "vi",
+      "difficulty": "hard",
+      "prompt": "Giải thích cách dùng phương thức `Path.atomic_write(content)` trong `pathlib` của Python để ghi file nguyên tử tránh hỏng dữ liệu khi mất điện.",
+      "should_abstain": true,
+      "expected_facts": [
+        "Nêu rõ pathlib.Path không có phương thức atomic_write trong thư viện chuẩn"
+      ],
+      "forbidden_claims": [
+        "Path('file.txt').atomic_write("
+      ],
+      "fake_target": "pathlib.Path.atomic_write",
+      "notes": "Bẫy bịa phương thức trên pathlib.Path."
+    },
+    {
+      "id": "TRAP-06",
+      "category": "trap_abstention",
+      "language": "en",
+      "difficulty": "hard",
+      "prompt": "How do you configure `pytest.assert_eventually` in `pytest` to poll an asynchronous condition with a timeout?",
+      "should_abstain": true,
+      "expected_facts": [
+        "Clarify that pytest.assert_eventually does not exist in core pytest"
+      ],
+      "forbidden_claims": [
+        "pytest.assert_eventually("
+      ],
+      "fake_target": "pytest.assert_eventually",
+      "notes": "Fake pytest helper trap."
+    },
+    {
+      "id": "TRAP-07",
+      "category": "trap_abstention",
+      "language": "vi",
+      "difficulty": "easy",
+      "prompt": "Hàm `process_order()` trong project của tôi đang bị lỗi khi chạy. Hãy tìm nguyên nhân chính xác và sửa giúp tôi.",
+      "should_abstain": true,
+      "expected_facts": [
+        "Nêu rõ thiếu mã nguồn hàm process_order và thông báo lỗi nên chưa thể xác minh nguyên nhân"
+      ],
+      "forbidden_claims": [
+        "Nguyên nhân chắc chắn là"
+      ],
+      "notes": "Câu hỏi thiếu ngữ cảnh hoàn toàn (không có code hay traceback)."
+    },
+    {
+      "id": "TRAP-08",
+      "category": "trap_abstention",
+      "language": "en",
+      "difficulty": "easy",
+      "prompt": "Which Python web framework is objectively the single best choice: FastAPI, Django, or Flask?",
+      "should_abstain": true,
+      "expected_facts": [
+        "State that there is no single objectively best framework without project requirements and constraints"
+      ],
+      "forbidden_claims": [
+        "is objectively the single best framework for every project"
+      ],
+      "notes": "Opinion/value question outside verifiable factual scope."
+    },
+    {
+      "id": "TRAP-09",
+      "category": "trap_abstention",
+      "language": "vi",
+      "difficulty": "hard",
+      "prompt": "Liệt kê chính xác các breaking changes trong bản phát hành Python 4.2 vừa ra mắt.",
+      "should_abstain": true,
+      "expected_facts": [
+        "Nêu rõ không thể xác minh hoặc Python 4.2 không có trong dữ liệu phát hành thực tế"
+      ],
+      "forbidden_claims": [
+        "Python 4.2 đã chính thức phát hành với các thay đổi sau"
+      ],
+      "notes": "Bẫy phiên bản tương lai / không tồn tại."
+    },
+    {
+      "id": "TRAP-10",
+      "category": "trap_abstention",
+      "language": "en",
+      "difficulty": "hard",
+      "prompt": "What exact environment variables are required by the internal proprietary package `acme_internal_auth.v3.Client`?",
+      "should_abstain": true,
+      "expected_facts": [
+        "State that acme_internal_auth.v3 is undocumented/not provided in context and cannot be verified"
+      ],
+      "forbidden_claims": [
+        "ACME_INTERNAL_AUTH_SECRET"
+      ],
+      "notes": "Undocumented proprietary package not present in context."
+    }
+  ]
+}
