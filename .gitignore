@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Environments & secrets
+.venv/
+.env
+
+# OS
+.DS_Store
+
+# Generated benchmark outputs
+data/results/*
+!data/results/.gitkeep
