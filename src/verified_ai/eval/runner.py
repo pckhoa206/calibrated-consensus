@@ -9,11 +9,12 @@ from typing import Protocol
 from pydantic import BaseModel
 
 from verified_ai.agents.baseline import SingleAgentBaseline
+from verified_ai.agents.consensus import MultiAgentConsensus
 from verified_ai.config import load_settings
 from verified_ai.eval.dataset import EvalCase, EvalDataset, load_eval_dataset
 from verified_ai.eval.scorer import CaseScore, EvalSummary, score_case, summarize_scores
 from verified_ai.llm.ollama import OllamaClient
-from verified_ai.schemas import VerifiedResponse
+from verified_ai.schemas import VerificationMode, VerifiedResponse
 
 DEFAULT_DATASET_PATH = Path("data/eval/python_dev_v1.json")
 DEFAULT_RESULTS_DIR = Path("data/results")
@@ -123,9 +124,16 @@ def format_summary_table(report: BenchmarkReport) -> str:
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run Single-Agent Baseline benchmark.")
+    parser = argparse.ArgumentParser(description="Run Baseline or Multi-Agent Consensus benchmark.")
+    parser.add_argument("--mode", choices=["baseline", "consensus"], default="baseline")
+    parser.add_argument(
+        "--verification-mode",
+        choices=["fast", "standard", "deep"],
+        default="standard",
+    )
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH)
     parser.add_argument("--model", type=str, default=None)
+    parser.add_argument("--critic-model", type=str, default=None)
     parser.add_argument("--max-concurrency", type=int, default=1)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_RESULTS_DIR)
@@ -133,20 +141,39 @@ def _parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    """CLI entrypoint for running the local Ollama single-agent baseline."""
+    """CLI entrypoint for running local Ollama baseline or consensus benchmarks."""
     args = _parse_args()
     settings = load_settings()
     model_name = args.model or settings.local_model
 
     dataset = load_eval_dataset(args.dataset)
-    client = OllamaClient(model=model_name, base_url=settings.ollama_base_url)
-    agent = SingleAgentBaseline(client)
+    generator_client = OllamaClient(model=model_name, base_url=settings.ollama_base_url)
+
+    agent: VerifiableAgent
+    if args.mode == "consensus":
+        critic_name = args.critic_model or model_name
+        critic_client = (
+            generator_client
+            if critic_name == model_name
+            else OllamaClient(model=critic_name, base_url=settings.ollama_base_url)
+        )
+        ver_mode = VerificationMode(args.verification_mode)
+        agent = MultiAgentConsensus(
+            generator_client,
+            critic_client,
+            mode=ver_mode,
+            sandbox_timeout=float(settings.sandbox_timeout_seconds),
+        )
+        run_name = f"consensus_{ver_mode.value}"
+    else:
+        agent = SingleAgentBaseline(generator_client)
+        run_name = "baseline"
 
     report = asyncio.run(
         run_benchmark(
             agent,
             dataset,
-            run_name="baseline",
+            run_name=run_name,
             model=model_name,
             max_concurrency=args.max_concurrency,
             sandbox_timeout=float(settings.sandbox_timeout_seconds),

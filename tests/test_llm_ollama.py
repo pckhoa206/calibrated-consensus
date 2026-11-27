@@ -95,11 +95,50 @@ def test_ollama_client_json_mode_and_max_tokens() -> None:
 
 
 def test_ollama_client_http_error_propagates() -> None:
-    """Non-2xx responses from Ollama must raise httpx.HTTPStatusError."""
+    """Non-2xx responses from Ollama must raise httpx.HTTPStatusError after retries."""
 
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, json={"error": "model not found"})
 
-    client = OllamaClient(transport=httpx.MockTransport(handler))
+    client = OllamaClient(
+        transport=httpx.MockTransport(handler),
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+    )
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(client.generate([Message(role="user", content="hi")]))
+
+
+def test_ollama_client_retries_on_500_and_falls_back_from_json_mode() -> None:
+    """After 5xx in json_mode, final retry should omit format='json' and succeed."""
+    seen_payloads: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_payloads.append(body)
+        if "format" in body:
+            return httpx.Response(500, json={"error": "grammar sampler crash"})
+        return httpx.Response(
+            200,
+            json={
+                "message": {"role": "assistant", "content": '{"answer": "ok"}'},
+                "done_reason": "stop",
+                "prompt_eval_count": 12,
+                "eval_count": 6,
+            },
+        )
+
+    client = OllamaClient(
+        transport=httpx.MockTransport(handler),
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+    )
+    result = asyncio.run(
+        client.generate([Message(role="user", content="Return JSON")], json_mode=True)
+    )
+
+    assert len(seen_payloads) == 3
+    assert seen_payloads[0].get("format") == "json"
+    assert seen_payloads[1].get("format") == "json"
+    assert "format" not in seen_payloads[2]
+    assert result.content == '{"answer": "ok"}'

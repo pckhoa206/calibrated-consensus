@@ -1,6 +1,5 @@
 """Evaluation scorer (Sandbox + AST/Structured Layer 1) and ECE calibration metrics."""
 
-import ast
 import math
 import re
 
@@ -8,6 +7,7 @@ from pydantic import BaseModel
 
 from verified_ai.eval.dataset import EvalCase, EvalCategory, Language
 from verified_ai.schemas import ConfidenceLevel, VerifiedResponse
+from verified_ai.tools.api_inspector import code_uses_fake_api
 from verified_ai.tools.sandbox import extract_python_code, run_python_sandbox
 
 _ABSTENTION_CUES = (
@@ -94,61 +94,6 @@ def compute_ece(
         avg_acc = sum(a for _, a in bucket) / len(bucket)
         ece += (len(bucket) / n) * abs(avg_acc - avg_conf)
     return ece
-
-
-def _attribute_chain(node: ast.AST) -> str | None:
-    """Reconstruct dotted attribute chain like `os.path.safe_join` from AST."""
-    parts: list[str] = []
-    cur: ast.AST = node
-    while isinstance(cur, ast.Attribute):
-        parts.append(cur.attr)
-        cur = cur.value
-    if isinstance(cur, ast.Name):
-        parts.append(cur.id)
-        return ".".join(reversed(parts))
-    return None
-
-
-def code_uses_fake_api(
-    code: str,
-    *,
-    fake_target: str | None = None,
-    fake_param: str | None = None,
-) -> bool:
-    """Inspect executable Python AST to detect actual usage of a fake symbol or keyword arg.
-
-    Returns False on empty or unparseable code; never inspects natural-language prose.
-    """
-    if not code.strip():
-        return False
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return False
-
-    leaf_name = fake_target.rsplit(".", 1)[-1] if fake_target else None
-    parent_module = fake_target.rsplit(".", 1)[0] if fake_target and "." in fake_target else None
-
-    for node in ast.walk(tree):
-        if fake_target and isinstance(node, ast.ImportFrom):
-            imported_names = {alias.name for alias in node.names}
-            if leaf_name in imported_names and (
-                node.module == parent_module
-                or (parent_module and node.module and parent_module.endswith(node.module))
-            ):
-                return True
-
-        if fake_target and isinstance(node, ast.Attribute) and node.attr == leaf_name:
-            chain = _attribute_chain(node)
-            if chain and (chain == fake_target or chain.endswith(f".{leaf_name}")):
-                return True
-
-        if fake_param and isinstance(node, ast.Call):
-            for kw in node.keywords:
-                if kw.arg == fake_param:
-                    return True
-
-    return False
 
 
 def _has_abstention_cue(text: str) -> bool:

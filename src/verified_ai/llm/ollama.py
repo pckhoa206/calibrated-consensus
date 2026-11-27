@@ -1,5 +1,6 @@
 """Asynchronous Ollama REST API client for local lightweight models."""
 
+import asyncio
 import time
 from typing import Any
 
@@ -16,13 +17,17 @@ class OllamaClient:
         self,
         model: str = "qwen2.5:3b",
         base_url: str = "http://127.0.0.1:11434",
-        timeout: float = 60.0,
+        timeout: float = 120.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        max_retries: int = 2,
+        retry_backoff_seconds: float = 0.5,
     ) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self._transport = transport
+        self.max_retries = max_retries
+        self.retry_backoff_seconds = retry_backoff_seconds
 
     async def generate(
         self,
@@ -32,31 +37,55 @@ class OllamaClient:
         json_mode: bool = False,
         max_tokens: int | None = None,
     ) -> LLMResponse:
-        """Send a non-streaming chat completion request to Ollama."""
+        """Send a non-streaming chat completion request to Ollama with bounded retries."""
         options: dict[str, Any] = {"temperature": temperature}
         if max_tokens is not None:
             options["num_predict"] = max_tokens
 
-        payload: dict[str, Any] = {
+        base_payload: dict[str, Any] = {
             "model": self.model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": False,
             "options": options,
         }
-        if json_mode:
-            payload["format"] = "json"
 
         start = time.perf_counter()
+        last_exc: Exception | None = None
+        saw_5xx = False
+
         async with httpx.AsyncClient(
             base_url=self.base_url,
             timeout=self.timeout,
             transport=self._transport,
         ) as client:
-            response = await client.post("/api/chat", json=payload)
-            response.raise_for_status()
-            data = response.json()
-        latency_ms = (time.perf_counter() - start) * 1000.0
+            for attempt in range(self.max_retries + 1):
+                payload = dict(base_payload)
+                is_final_attempt = attempt == self.max_retries
+                if json_mode and not (is_final_attempt and saw_5xx):
+                    payload["format"] = "json"
 
+                try:
+                    response = await client.post("/api/chat", json=payload)
+                    if response.status_code >= 500:
+                        saw_5xx = True
+                        response.raise_for_status()
+                    response.raise_for_status()
+                    data = response.json()
+                    break
+                except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+                    is_retryable = isinstance(exc, httpx.TimeoutException) or (
+                        isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+                    )
+                    last_exc = exc
+                    if not is_retryable or is_final_attempt:
+                        raise
+                    if self.retry_backoff_seconds > 0:
+                        await asyncio.sleep(self.retry_backoff_seconds * (attempt + 1))
+            else:
+                assert last_exc is not None
+                raise last_exc
+
+        latency_ms = (time.perf_counter() - start) * 1000.0
         content = data.get("message", {}).get("content", "")
         usage = UsageMetrics(
             model=self.model,
