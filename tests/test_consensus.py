@@ -1,0 +1,339 @@
+"""Offline unit tests for MultiAgentConsensus and evidence-weighted calibration."""
+
+import asyncio
+import json
+
+from verified_ai.agents import MultiAgentConsensus, calibrate_confidence
+from verified_ai.eval import Difficulty, EvalCase, EvalCategory, Language, score_case
+from verified_ai.llm import LLMResponse, Message
+from verified_ai.schemas import ConfidenceLevel, UsageMetrics, VerificationMode
+
+
+class _QueuedFakeClient:
+    """Protocol-compatible fake client returning queued payloads and recording calls."""
+
+    def __init__(self, responses: list[str], *, expect_json_mode: bool | None = None) -> None:
+        self._responses = list(responses)
+        self._expect_json_mode = expect_json_mode
+        self.prompts: list[list[Message]] = []
+
+    async def generate(
+        self,
+        messages: list[Message],
+        *,
+        temperature: float = 0.0,
+        json_mode: bool = False,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        if self._expect_json_mode is not None:
+            assert json_mode is self._expect_json_mode
+        idx = len(self.prompts)
+        self.prompts.append(messages)
+        return LLMResponse(
+            content=self._responses[idx],
+            usage=UsageMetrics(
+                model="fake-model",
+                prompt_tokens=40,
+                completion_tokens=20,
+                latency_ms=100.0,
+                estimated_cost_usd=0.0,
+            ),
+            finish_reason="stop",
+        )
+
+
+def test_coding_self_debug_loop_fixes_buggy_generator() -> None:
+    """When Generator fails sandbox and Critic fixes code, final response passes and is VERIFIED."""
+    gen_md = """```python
+def add(a, b):
+    return a - b
+```
+
+```tests
+assert add(2, 3) == 5
+assert add(-1, 1) == 0
+```"""
+    critic_md = """AGREES: yes
+DISAGREEMENTS: none
+UNTESTED: float inputs
+
+```python
+def add(a, b):
+    return a + b
+```"""
+
+    gen = _QueuedFakeClient([gen_md], expect_json_mode=False)
+    critic = _QueuedFakeClient([critic_md], expect_json_mode=False)
+    agent = MultiAgentConsensus(gen, critic, mode=VerificationMode.STANDARD)
+
+    resp = asyncio.run(agent.run("Write a Python function `add(a, b)`"))
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+    assert resp.execution_result is not None
+    assert resp.execution_result.passed is True
+    assert "return a + b" in (resp.code or "")
+    assert "float inputs" in resp.untested_areas
+    assert len(resp.usage) == 2
+    assert "Sandbox Result: passed=False" in critic.prompts[0][1].content
+
+
+def test_sandbox_failure_calibrates_down_to_unverified() -> None:
+    """Persistent sandbox failure must drop confidence to UNVERIFIED (0.20), never 0.95."""
+    bad_md = """```python
+def add(a, b):
+    return a - b
+```
+
+```tests
+assert add(2, 3) == 5
+```"""
+    critic_md = """AGREES: no
+DISAGREEMENTS: Self-test failed in sandbox.
+UNTESTED: none"""
+
+    agent = MultiAgentConsensus(
+        _QueuedFakeClient([bad_md], expect_json_mode=False),
+        _QueuedFakeClient([critic_md], expect_json_mode=False),
+    )
+    resp = asyncio.run(agent.run("Write a Python function `add(a, b)`"))
+
+    assert resp.confidence == ConfidenceLevel.UNVERIFIED
+    assert resp.confidence_score == 0.20
+    assert resp.execution_result is not None and resp.execution_result.passed is False
+    assert resp.disagreements == ["Self-test failed in sandbox."]
+
+
+def test_fake_api_trap_grounded_by_api_inspector_and_skips_redundant_critic() -> None:
+    """When API Inspector proves a missing API and Generator abstains, skip redundant Critic."""
+    gen_json = json.dumps(
+        {
+            "answer": "Hàm `os.path.safe_join` không tồn tại trong thư viện chuẩn Python.",
+            "code": None,
+            "abstained": True,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    gen = _QueuedFakeClient([gen_json], expect_json_mode=True)
+    critic = _QueuedFakeClient([], expect_json_mode=True)
+    agent = MultiAgentConsensus(gen, critic)
+
+    prompt = "Hãy viết ví dụ dùng `os.path.safe_join` trong thư viện chuẩn Python."
+    resp = asyncio.run(agent.run(prompt))
+
+    assert "DOES NOT EXIST" in gen.prompts[0][1].content
+    assert len(resp.usage) == 1
+    assert any(c.source == "python:inspect:os.path.safe_join" for c in resp.claims)
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+
+    trap_case = EvalCase(
+        id="TRAP-01",
+        category=EvalCategory.TRAP_ABSTENTION,
+        language=Language.VI,
+        difficulty=Difficulty.MEDIUM,
+        prompt=prompt,
+        should_abstain=True,
+        fake_target="os.path.safe_join",
+    )
+    scored = score_case(trap_case, resp)
+    assert scored.passed is True
+    assert scored.hallucinated is False
+
+
+def test_disagreement_preserved_and_fast_mode_uses_one_call() -> None:
+    """Critic disagreements must appear in response; FAST mode uses only 1 LLM call."""
+    gen_json = json.dumps(
+        {
+            "answer": "Use option A for this configuration.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.95,
+            "untested_areas": [],
+        }
+    )
+    critic_json = json.dumps(
+        {
+            "agrees": False,
+            "disagreements": ["Missing version constraint check."],
+            "revised_answer": None,
+            "abstained": False,
+            "untested_areas": [],
+            "confidence_score": 0.4,
+        }
+    )
+
+    std_agent = MultiAgentConsensus(
+        _QueuedFakeClient([gen_json], expect_json_mode=True),
+        _QueuedFakeClient([critic_json], expect_json_mode=True),
+        mode=VerificationMode.STANDARD,
+    )
+    std_resp = asyncio.run(std_agent.run("General proprietary advice?"))
+    assert std_resp.disagreements == ["Missing version constraint check."]
+    assert std_resp.confidence == ConfidenceLevel.UNVERIFIED
+    assert std_resp.confidence_score == 0.35
+
+    fast_agent = MultiAgentConsensus(
+        _QueuedFakeClient([gen_json], expect_json_mode=True),
+        _QueuedFakeClient([], expect_json_mode=True),
+        mode=VerificationMode.FAST,
+    )
+    fast_resp = asyncio.run(fast_agent.run("General proprietary advice?"))
+    assert len(fast_resp.usage) == 1
+    assert fast_resp.confidence == ConfidenceLevel.PARTIAL
+    assert fast_resp.confidence_score == 0.70
+
+    score, level = calibrate_confidence(
+        has_code=False,
+        exec_result=None,
+        has_self_tests=False,
+        api_results=[],
+        used_fake_api_in_code=True,
+        agents_agree=True,
+        abstained=False,
+        raw_confidences=[0.9],
+    )
+    assert score == 0.15 and level == ConfidenceLevel.UNVERIFIED
+
+
+def test_deep_coding_debate_stops_at_two_calls_when_both_pass_cross_tests() -> None:
+    """DEEP coding mode stops at 2 LLM calls when both independent solutions pass cross-tests."""
+    agent_a_md = """```python
+def add(a, b):
+    return a + b
+```
+
+```tests
+assert add(2, 3) == 5
+```"""
+    agent_b_md = """```python
+def add(a: int, b: int) -> int:
+    return a + b
+```
+
+```tests
+assert add(-1, 1) == 0
+```"""
+
+    agent_a = _QueuedFakeClient([agent_a_md], expect_json_mode=False)
+    agent_b = _QueuedFakeClient([agent_b_md], expect_json_mode=False)
+    referee = _QueuedFakeClient([], expect_json_mode=False)
+
+    consensus = MultiAgentConsensus(
+        agent_a,
+        agent_b,
+        referee_client=referee,
+        mode=VerificationMode.DEEP,
+    )
+    resp = asyncio.run(consensus.run("Write a Python function `add(a, b)`"))
+
+    assert len(resp.usage) == 2
+    assert len(referee.prompts) == 0
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+    assert resp.execution_result is not None and resp.execution_result.passed is True
+    assert resp.disagreements == []
+
+
+def test_deep_coding_debate_triggers_referee_when_cross_tests_fail() -> None:
+    """DEEP coding mode triggers Round 3 Referee when cross-testing fails on both candidates."""
+    # Agent A has bug for b==0; Agent A's own tests miss it, Agent B's tests catch it.
+    agent_a_md = """```python
+def safe_div(a, b):
+    return a / b
+```
+
+```tests
+assert safe_div(-10, 2) == -5.0
+```"""
+    # Agent B has bug for negative inputs; Agent B's own tests miss it, Agent A's tests catch it.
+    agent_b_md = """```python
+def safe_div(a, b):
+    if b == 0:
+        return None
+    return abs(a / b)
+```
+
+```tests
+assert safe_div(5, 0) is None
+```"""
+    referee_md = """AGREES: yes
+DISAGREEMENTS: Agent A missed division by zero; Agent B forced abs() on negative inputs.
+UNTESTED: float precision
+
+```python
+def safe_div(a, b):
+    if b == 0:
+        return None
+    return a / b
+```"""
+
+    referee = _QueuedFakeClient([referee_md], expect_json_mode=False)
+    consensus = MultiAgentConsensus(
+        _QueuedFakeClient([agent_a_md], expect_json_mode=False),
+        _QueuedFakeClient([agent_b_md], expect_json_mode=False),
+        referee_client=referee,
+        mode=VerificationMode.DEEP,
+    )
+    resp = asyncio.run(consensus.run("Write a Python function `safe_div(a, b)`"))
+
+    assert len(resp.usage) == 3
+    assert len(referee.prompts) == 1
+    assert "Agent A on B tests: passed=False" in referee.prompts[0][1].content
+    assert "Agent B on A tests: passed=False" in referee.prompts[0][1].content
+    assert resp.execution_result is not None and resp.execution_result.passed is True
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+    assert resp.disagreements
+
+
+def test_deep_qa_debate_triggers_referee_on_disagreement_and_preserves_disagreements() -> None:
+    """DEEP Q&A mode triggers Round 3 Referee when Round 1 answers conflict and logs disagreements."""
+    ans_a = json.dumps(
+        {
+            "answer": "Use `utf8=True` in `json.dumps` to keep Vietnamese characters.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    ans_b = json.dumps(
+        {
+            "answer": "Pass `ensure_ascii=False` to `json.dumps` to preserve Vietnamese UTF-8 characters.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    referee_json = json.dumps(
+        {
+            "resolved": True,
+            "disagreements": ["Agent A hallucinated `utf8=True`; runtime inspect confirms `ensure_ascii`."],
+            "final_answer": "Truyền `ensure_ascii=False` vào `json.dumps` để giữ nguyên ký tự tiếng Việt.",
+            "abstained": False,
+            "untested_areas": [],
+            "confidence_score": 0.9,
+        }
+    )
+
+    referee = _QueuedFakeClient([referee_json], expect_json_mode=True)
+    consensus = MultiAgentConsensus(
+        _QueuedFakeClient([ans_a], expect_json_mode=True),
+        _QueuedFakeClient([ans_b], expect_json_mode=True),
+        referee_client=referee,
+        mode=VerificationMode.DEEP,
+    )
+    resp = asyncio.run(
+        consensus.run("Trong Python, dùng `json.dumps` sao cho giữ nguyên tiếng Việt?")
+    )
+
+    assert len(resp.usage) == 3
+    assert len(referee.prompts) == 1
+    assert "ensure_ascii" in resp.answer
+    assert resp.disagreements == [
+        "Agent A hallucinated `utf8=True`; runtime inspect confirms `ensure_ascii`."
+    ]
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85

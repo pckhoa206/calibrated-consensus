@@ -71,4 +71,5 @@ class VerifiedResponse(BaseModel):
     untested_areas: list[str] = Field(default_factory=list)
     execution_result: ExecutionResult | None = None
     verification_summary: str = ""
+    total_latency_ms: float | None = None
     usage: list[UsageMetrics] = Field(default_factory=list)

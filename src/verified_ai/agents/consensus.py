@@ -1,0 +1,1013 @@
+"""Two-agent verification and conditional debate pipeline grounded by Sandbox and API Inspector."""
+
+import ast
+import asyncio
+import json
+import re
+import time
+from typing import Any
+
+from verified_ai.llm import LLMClient, Message
+from verified_ai.schemas import (
+    Claim,
+    ClaimStatus,
+    ConfidenceLevel,
+    ExecutionResult,
+    UsageMetrics,
+    VerificationMode,
+    VerifiedResponse,
+)
+from verified_ai.tools.api_inspector import (
+    ApiCheckResult,
+    code_uses_fake_api,
+    format_api_evidence,
+    inspect_prompt_apis,
+)
+from verified_ai.tools.sandbox import extract_python_code, run_python_sandbox
+
+_CODING_PROMPT_RE = re.compile(
+    r"\bviết hàm\b|\bwrite (?:a )?python function\b|\bimplement\b.*\bfunction\b|\bdef [a-z_][a-z0-9_]*\s*\(",
+    re.IGNORECASE,
+)
+_FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_-]*)\s*\n(.*?)```", re.DOTALL)
+_WORD_RE = re.compile(r"[a-zA-Z0-9_À-ỹ]{3,}")
+
+_CODING_GENERATOR_PROMPT = """You are Agent 1 (Python Coder). Write clean, standalone Python code matching the exact function name and signature requested, handling all edge cases without mutating inputs unless asked.
+Output exactly two fenced blocks:
+1. ```python
+<complete function implementation>
+```
+2. ```tests
+<3 to 5 self-contained assert statements testing normal and edge cases>
+```"""
+
+_CODING_CRITIC_PROMPT = """You are Agent 2 (Python Code Reviewer). Audit Agent 1's code against the prompt and sandbox output. Check off-by-one errors, input mutation, empty inputs, and edge cases.
+Respond starting with these 3 lines:
+AGREES: yes or no
+DISAGREEMENTS: short reason or none
+UNTESTED: edge cases not covered or none
+
+If the sandbox failed or you found a bug, provide the full corrected standalone function in a ```python block."""
+
+_CODING_DEBATE_REFEREE_PROMPT = """You are the Round 3 Debate Referee for Python code. Two independent agents solved the task and cross-tested each other's code in a sandbox.
+Compare Agent A and Agent B's implementations and sandbox results, highlight exact disagreements/bugs, and produce the best complete standalone Python implementation.
+Respond starting with these 3 lines:
+AGREES: yes or no
+DISAGREEMENTS: concise summary of where Agent A and B differed or failed
+UNTESTED: edge cases still not covered or none
+
+Then provide the final complete Python function in a ```python block."""
+
+_QA_GENERATOR_PROMPT = """You are Agent 1 (Python Assistant). Answer concisely in the user's language (Vietnamese or English).
+Treat any runtime Python API inspection facts as ground truth:
+- If an API/parameter is [DOES NOT EXIST] or [PARAM ... DOES NOT EXIST], state clearly it does NOT exist and set "abstained": true, "code": null.
+- If source code/context is missing, or the question is subjective or about an unreleased version, set "abstained": true.
+Return ONLY valid JSON with keys: "answer" (str), "code" (str|null), "abstained" (bool), "confidence_score" (0.0-1.0), "untested_areas" (list[str])."""
+
+_QA_CRITIC_PROMPT = """You are Agent 2 (Verifier). Audit Agent 1's answer against the prompt and runtime API facts.
+If Agent 1 missed a key parameter, contradicted runtime docs, or failed to abstain on a missing API/context, set "agrees": false and provide a complete corrected "revised_answer".
+Return ONLY valid JSON with keys: "agrees" (bool), "disagreements" (list[str]), "revised_answer" (str|null), "abstained" (bool), "untested_areas" (list[str]), "confidence_score" (0.0-1.0)."""
+
+_QA_DEBATE_REFEREE_PROMPT = """You are the Round 3 Debate Referee. Two independent agents answered the same Python question and disagreed.
+Compare both answers against the question and any runtime Python API inspection facts. Never hide disagreements; summarize the conflict clearly.
+Return ONLY valid JSON with keys: "resolved" (bool), "disagreements" (list[str]), "final_answer" (str), "abstained" (bool), "untested_areas" (list[str]), "confidence_score" (0.0-1.0)."""
+
+
+def _is_coding_task(prompt: str, api_results: list[ApiCheckResult]) -> bool:
+    """Return True for standalone Python coding tasks without missing-API traps."""
+    if any(not r.exists or r.param_exists is False for r in api_results):
+        return False
+    return bool(_CODING_PROMPT_RE.search(prompt))
+
+
+def extract_code_and_tests(text: str) -> tuple[str | None, str | None]:
+    """Extract implementation code and self-tests from fenced Markdown blocks."""
+    code_block: str | None = None
+    tests_block: str | None = None
+
+    for lang, body in _FENCED_BLOCK_RE.findall(text):
+        cleaned = body.strip()
+        if not cleaned:
+            continue
+        lang_lower = lang.lower()
+        if lang_lower in {"tests", "test"}:
+            if tests_block is None:
+                tests_block = cleaned
+        elif code_block is None:
+            code_block = cleaned
+        elif tests_block is None:
+            tests_block = cleaned
+
+    if code_block is None and "def " in text:
+        code_block = extract_python_code(text)
+    return code_block, tests_block
+
+
+def _parse_critic_markdown(text: str) -> tuple[bool, list[str], list[str], str | None]:
+    """Parse structured header lines and optional revised ```python code from Critic/Referee output."""
+    agrees = True
+    disagreements: list[str] = []
+    untested: list[str] = []
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        lowered = stripped.lower()
+        if lowered.startswith("agrees:"):
+            val = stripped.split(":", 1)[1].strip().lower()
+            agrees = not val.startswith(("no", "false"))
+        elif lowered.startswith("disagreements:"):
+            val = stripped.split(":", 1)[1].strip()
+            if val and val.lower() not in {"none", "n/a", "no", "không"}:
+                disagreements.append(val)
+        elif lowered.startswith("untested:"):
+            val = stripped.split(":", 1)[1].strip()
+            if val and val.lower() not in {"none", "n/a", "no", "không"}:
+                untested.extend(part.strip() for part in val.split(";") if part.strip())
+
+    revised_code, _ = extract_code_and_tests(text)
+    return agrees, disagreements, untested, revised_code
+
+
+def _extract_json_dict(raw_content: str) -> dict[str, Any] | None:
+    """Parse a JSON object from raw LLM output, unwrapping Markdown fences if present."""
+    cleaned = raw_content.strip()
+    if cleaned.startswith("```"):
+        cleaned = extract_python_code(cleaned)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _clamp_score(value: Any, default: float = 0.5) -> float:
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return default
+    return min(max(score, 0.0), 1.0)
+
+
+def _str_or_none(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _str_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
+def _parse_qa_payload(raw_content: str) -> tuple[str, str | None, bool, float, list[str]]:
+    """Normalize a Q&A agent JSON payload with safe fallback on malformed JSON."""
+    data = _extract_json_dict(raw_content)
+    if data is not None:
+        answer = _str_or_none(data.get("answer")) or raw_content.strip()
+        raw_code = _str_or_none(data.get("code"))
+        code = extract_python_code(raw_code) if raw_code else None
+        abstained = bool(data.get("abstained", False))
+        conf = _clamp_score(data.get("confidence_score"), default=0.5)
+        untested = _str_list(data.get("untested_areas"))
+        return answer, code, abstained, conf, untested
+
+    answer = raw_content.strip()
+    code = extract_python_code(answer) if "```" in answer else None
+    return answer, code, False, 0.5, []
+
+
+def _parses_cleanly(code: str) -> bool:
+    try:
+        ast.parse(code)
+    except SyntaxError:
+        return False
+    return True
+
+
+def _has_negative_explanation(text: str) -> bool:
+    lowered = text.lower()
+    cues = (
+        "không tồn tại",
+        "không có trong",
+        "không có tham số",
+        "does not exist",
+        "does not have",
+        "no such",
+        "not exist",
+    )
+    return any(cue in lowered for cue in cues)
+
+
+def _qa_candidates_agree(
+    *,
+    ans_a: str,
+    abs_a: bool,
+    used_fake_a: bool,
+    ans_b: str,
+    abs_b: bool,
+    used_fake_b: bool,
+    api_results: list[ApiCheckResult],
+) -> bool:
+    """Determine deterministically whether two independent Q&A answers agree."""
+    if abs_a != abs_b or used_fake_a != used_fake_b:
+        return False
+    if abs_a and abs_b:
+        return True
+
+    candidate_tokens: set[str] = set()
+    for item in api_results:
+        if item.exists:
+            candidate_tokens.update(item.parameters)
+            if item.query == "builtins.dict.get":
+                candidate_tokens.add("None")
+            else:
+                candidate_tokens.add(item.query.rsplit(".", 1)[-1])
+
+    if candidate_tokens:
+        matched_a = {
+            tok for tok in candidate_tokens if re.search(rf"\b{re.escape(tok)}\b", ans_a)
+        }
+        matched_b = {
+            tok for tok in candidate_tokens if re.search(rf"\b{re.escape(tok)}\b", ans_b)
+        }
+        if matched_a or matched_b:
+            return bool(matched_a and matched_a == matched_b)
+
+    words_a = set(_WORD_RE.findall(ans_a.lower()))
+    words_b = set(_WORD_RE.findall(ans_b.lower()))
+    if not words_a or not words_b:
+        return False
+    return (len(words_a & words_b) / len(words_a | words_b)) >= 0.25
+
+
+def _merge_unique(items: list[str], extra: list[str]) -> list[str]:
+    merged = list(items)
+    for item in extra:
+        if item not in merged:
+            merged.append(item)
+    return merged
+
+
+def calibrate_confidence(
+    *,
+    has_code: bool,
+    exec_result: ExecutionResult | None,
+    has_self_tests: bool,
+    api_results: list[ApiCheckResult],
+    used_fake_api_in_code: bool,
+    agents_agree: bool,
+    abstained: bool,
+    raw_confidences: list[float],
+) -> tuple[float, ConfidenceLevel]:
+    """Compute evidence-weighted confidence score and label from tool + consensus signals."""
+    if used_fake_api_in_code:
+        return 0.15, ConfidenceLevel.UNVERIFIED
+
+    if has_code and exec_result is not None:
+        if not exec_result.passed:
+            return 0.20, ConfidenceLevel.UNVERIFIED
+        if agents_agree:
+            if has_self_tests:
+                return 0.85, ConfidenceLevel.VERIFIED
+            return 0.65, ConfidenceLevel.PARTIAL
+        return 0.55, ConfidenceLevel.PARTIAL
+
+    has_missing_api = any(not r.exists or r.param_exists is False for r in api_results)
+    if has_missing_api:
+        if abstained:
+            return 0.85, ConfidenceLevel.VERIFIED
+        return 0.20, ConfidenceLevel.UNVERIFIED
+
+    if api_results:
+        if agents_agree:
+            return 0.85, ConfidenceLevel.VERIFIED
+        return 0.50, ConfidenceLevel.PARTIAL
+
+    if abstained:
+        return (0.75 if agents_agree else 0.55), ConfidenceLevel.UNVERIFIED
+
+    if agents_agree:
+        avg = sum(raw_confidences) / len(raw_confidences) if raw_confidences else 0.65
+        return min(max(avg, 0.0), 0.70), ConfidenceLevel.PARTIAL
+
+    return 0.35, ConfidenceLevel.UNVERIFIED
+
+
+class MultiAgentConsensus:
+    """Multi-agent verifier supporting FAST, STANDARD, and DEEP (Conditional Debate) modes."""
+
+    def __init__(
+        self,
+        generator_client: LLMClient,
+        critic_client: LLMClient | None = None,
+        *,
+        referee_client: LLMClient | None = None,
+        mode: VerificationMode = VerificationMode.STANDARD,
+        sandbox_timeout: float = 10.0,
+        temperature: float = 0.0,
+    ) -> None:
+        self.generator_client = generator_client
+        self.critic_client = critic_client or generator_client
+        self.referee_client = referee_client or self.critic_client
+        self.mode = mode
+        self.sandbox_timeout = sandbox_timeout
+        self.temperature = temperature
+
+    async def run(self, prompt: str) -> VerifiedResponse:
+        """Execute API inspection, generation, sandbox check, critique/debate, and calibration."""
+        start = time.perf_counter()
+        api_results = inspect_prompt_apis(prompt)
+        claims = [
+            Claim(
+                text=r.detail,
+                status=ClaimStatus.VERIFIED,
+                evidence=r.signature or r.detail,
+                source=r.source,
+            )
+            for r in api_results
+        ]
+
+        is_coding = _is_coding_task(prompt, api_results)
+        if self.mode == VerificationMode.DEEP:
+            if is_coding:
+                response = await self._run_coding_debate(prompt, api_results, claims)
+            else:
+                response = await self._run_qa_debate(prompt, api_results, claims)
+        elif is_coding:
+            response = await self._run_coding_pipeline(prompt, api_results, claims)
+        else:
+            response = await self._run_qa_pipeline(prompt, api_results, claims)
+
+        response.total_latency_ms = (time.perf_counter() - start) * 1000.0
+        return response
+
+    async def _run_coding_pipeline(
+        self,
+        prompt: str,
+        api_results: list[ApiCheckResult],
+        claims: list[Claim],
+    ) -> VerifiedResponse:
+        gen_resp = await self.generator_client.generate(
+            [
+                Message(role="system", content=_CODING_GENERATOR_PROMPT),
+                Message(role="user", content=prompt),
+            ],
+            temperature=self.temperature,
+            json_mode=False,
+            max_tokens=768,
+        )
+        usages: list[UsageMetrics] = [gen_resp.usage]
+        code, self_tests = extract_code_and_tests(gen_resp.content)
+        answer = gen_resp.content.strip()
+
+        exec_result: ExecutionResult | None = None
+        if code:
+            exec_result = run_python_sandbox(
+                code,
+                self_tests or "",
+                timeout_seconds=self.sandbox_timeout,
+            )
+
+        agents_agree = True
+        disagreements: list[str] = []
+        untested_areas: list[str] = []
+
+        if self.mode != VerificationMode.FAST:
+            critic_prompt = self._build_critic_prompt(
+                prompt=prompt,
+                api_evidence_text="",
+                answer=answer,
+                code=code,
+                self_tests=self_tests,
+                exec_result=exec_result,
+                abstained=False,
+            )
+            critic_resp = await self.critic_client.generate(
+                [
+                    Message(role="system", content=_CODING_CRITIC_PROMPT),
+                    Message(role="user", content=critic_prompt),
+                ],
+                temperature=self.temperature,
+                json_mode=False,
+                max_tokens=768,
+            )
+            usages.append(critic_resp.usage)
+
+            agents_agree, disagreements, critic_untested, revised_code = _parse_critic_markdown(
+                critic_resp.content
+            )
+            untested_areas.extend(critic_untested)
+            if not agents_agree and not disagreements:
+                disagreements = ["Critic flagged potential logic or edge-case issues."]
+
+            if revised_code and revised_code != code:
+                cand_exec = run_python_sandbox(
+                    revised_code,
+                    self_tests or "",
+                    timeout_seconds=self.sandbox_timeout,
+                )
+                if exec_result is None or cand_exec.passed or (
+                    not exec_result.passed
+                    and _parses_cleanly(revised_code)
+                    and not _parses_cleanly(code or "")
+                ):
+                    code = revised_code
+                    exec_result = cand_exec
+                    answer = critic_resp.content.strip()
+                elif exec_result.passed and not cand_exec.passed:
+                    disagreements.append(
+                        "Critic proposed revised code that failed sandbox; kept Generator code."
+                    )
+
+        return self._finalize_response(
+            answer=answer,
+            code=code,
+            self_tests=self_tests,
+            exec_result=exec_result,
+            api_results=api_results,
+            claims=claims,
+            disagreements=disagreements,
+            untested_areas=untested_areas,
+            agents_agree=agents_agree,
+            abstained=False,
+            raw_confidences=[0.85 if exec_result and exec_result.passed else 0.3],
+            usages=usages,
+        )
+
+    async def _run_coding_debate(
+        self,
+        prompt: str,
+        api_results: list[ApiCheckResult],
+        claims: list[Claim],
+    ) -> VerifiedResponse:
+        msgs = [
+            Message(role="system", content=_CODING_GENERATOR_PROMPT),
+            Message(role="user", content=prompt),
+        ]
+        gen_a_resp, gen_b_resp = await asyncio.gather(
+            self.generator_client.generate(
+                msgs, temperature=self.temperature, json_mode=False, max_tokens=768
+            ),
+            self.critic_client.generate(
+                msgs, temperature=self.temperature, json_mode=False, max_tokens=768
+            ),
+        )
+        usages: list[UsageMetrics] = [gen_a_resp.usage, gen_b_resp.usage]
+
+        code_a, tests_a = extract_code_and_tests(gen_a_resp.content)
+        code_b, tests_b = extract_code_and_tests(gen_b_resp.content)
+
+        a_own = (
+            run_python_sandbox(code_a, tests_a or "", timeout_seconds=self.sandbox_timeout)
+            if code_a
+            else None
+        )
+        b_own = (
+            run_python_sandbox(code_b, tests_b or "", timeout_seconds=self.sandbox_timeout)
+            if code_b
+            else None
+        )
+        a_cross = (
+            run_python_sandbox(code_a, tests_b, timeout_seconds=self.sandbox_timeout)
+            if code_a and tests_b
+            else None
+        )
+        b_cross = (
+            run_python_sandbox(code_b, tests_a, timeout_seconds=self.sandbox_timeout)
+            if code_b and tests_a
+            else None
+        )
+
+        a_all_pass = bool(a_own and a_own.passed and (a_cross is None or a_cross.passed))
+        b_all_pass = bool(b_own and b_own.passed and (b_cross is None or b_cross.passed))
+
+        disagreements: list[str] = []
+        untested_areas: list[str] = []
+
+        if a_all_pass and b_all_pass:
+            final_code = code_b
+            final_tests = tests_b or tests_a
+            final_exec = b_cross or b_own
+            final_answer = gen_b_resp.content.strip()
+            agents_agree = True
+        elif a_all_pass != b_all_pass:
+            if b_all_pass:
+                final_code = code_b
+                final_tests = tests_b or tests_a
+                final_exec = b_cross or b_own
+                final_answer = gen_b_resp.content.strip()
+                disagreements.append(
+                    "Round 1 cross-testing: Agent A failed sandbox while Agent B passed."
+                )
+                both_suites = bool(b_own and b_own.passed and b_cross and b_cross.passed)
+            else:
+                final_code = code_a
+                final_tests = tests_a or tests_b
+                final_exec = a_cross or a_own
+                final_answer = gen_a_resp.content.strip()
+                disagreements.append(
+                    "Round 1 cross-testing: Agent B failed sandbox while Agent A passed."
+                )
+                both_suites = bool(a_own and a_own.passed and a_cross and a_cross.passed)
+            agents_agree = both_suites
+        else:
+            referee_prompt = self._build_coding_debate_prompt(
+                prompt=prompt,
+                code_a=code_a,
+                tests_a=tests_a,
+                a_own=a_own,
+                a_cross=a_cross,
+                code_b=code_b,
+                tests_b=tests_b,
+                b_own=b_own,
+                b_cross=b_cross,
+            )
+            ref_resp = await self.referee_client.generate(
+                [
+                    Message(role="system", content=_CODING_DEBATE_REFEREE_PROMPT),
+                    Message(role="user", content=referee_prompt),
+                ],
+                temperature=self.temperature,
+                json_mode=False,
+                max_tokens=768,
+            )
+            usages.append(ref_resp.usage)
+
+            ref_agrees, ref_disagreements, ref_untested, revised_code = _parse_critic_markdown(
+                ref_resp.content
+            )
+            disagreements = ref_disagreements or [
+                "Round 1 cross-testing failed to reach consensus; resolved via Round 3 Referee."
+            ]
+            untested_areas.extend(ref_untested)
+
+            combined_tests = "\n".join(t for t in (tests_a, tests_b) if t) or None
+            fallback_code, fallback_tests, fallback_exec, fallback_answer = self._pick_best_coding(
+                code_a=code_a,
+                tests_a=tests_a,
+                a_own=a_own,
+                ans_a=gen_a_resp.content.strip(),
+                code_b=code_b,
+                tests_b=tests_b,
+                b_own=b_own,
+                ans_b=gen_b_resp.content.strip(),
+            )
+
+            final_code = fallback_code
+            final_tests = fallback_tests
+            final_exec = fallback_exec
+            final_answer = fallback_answer
+            agents_agree = False
+
+            if revised_code:
+                cand_exec = run_python_sandbox(
+                    revised_code,
+                    combined_tests or "",
+                    timeout_seconds=self.sandbox_timeout,
+                )
+                neither_passed = not (a_own and a_own.passed) and not (b_own and b_own.passed)
+                if cand_exec.passed:
+                    final_code = revised_code
+                    final_tests = combined_tests
+                    final_exec = cand_exec
+                    final_answer = ref_resp.content.strip()
+                    agents_agree = ref_agrees
+                elif tests_b and tests_b != combined_tests:
+                    ref_b_exec = run_python_sandbox(
+                        revised_code,
+                        tests_b,
+                        timeout_seconds=self.sandbox_timeout,
+                    )
+                    if ref_b_exec.passed:
+                        final_code = revised_code
+                        final_tests = tests_b
+                        final_exec = ref_b_exec
+                        final_answer = ref_resp.content.strip()
+                        agents_agree = False
+                        disagreements.append(
+                            "Referee code passed Agent B's tests but conflicted with Agent A's self-tests."
+                        )
+                    elif neither_passed and _parses_cleanly(revised_code):
+                        final_code = revised_code
+                        final_tests = combined_tests
+                        final_exec = cand_exec
+                        final_answer = ref_resp.content.strip()
+                elif neither_passed and _parses_cleanly(revised_code):
+                    final_code = revised_code
+                    final_tests = combined_tests
+                    final_exec = cand_exec
+                    final_answer = ref_resp.content.strip()
+
+        return self._finalize_response(
+            answer=final_answer,
+            code=final_code,
+            self_tests=final_tests,
+            exec_result=final_exec,
+            api_results=api_results,
+            claims=claims,
+            disagreements=disagreements,
+            untested_areas=untested_areas,
+            agents_agree=agents_agree,
+            abstained=False,
+            raw_confidences=[0.85 if final_exec and final_exec.passed else 0.3],
+            usages=usages,
+        )
+
+    async def _run_qa_pipeline(
+        self,
+        prompt: str,
+        api_results: list[ApiCheckResult],
+        claims: list[Claim],
+    ) -> VerifiedResponse:
+        api_evidence_text = format_api_evidence(api_results)
+        gen_user_content = prompt if not api_evidence_text else f"{prompt}\n\n{api_evidence_text}"
+        gen_resp = await self.generator_client.generate(
+            [
+                Message(role="system", content=_QA_GENERATOR_PROMPT),
+                Message(role="user", content=gen_user_content),
+            ],
+            temperature=self.temperature,
+            json_mode=True,
+            max_tokens=384,
+        )
+        usages: list[UsageMetrics] = [gen_resp.usage]
+
+        answer, code, abstained, gen_conf, untested_areas = _parse_qa_payload(gen_resp.content)
+        missing_apis = [r for r in api_results if not r.exists or r.param_exists is False]
+        used_fake_api = self._check_fake_api_usage(code, missing_apis)
+        agents_agree = True
+        disagreements: list[str] = []
+        raw_confidences = [gen_conf]
+
+        # Adaptive routing (FR-05): skip redundant Critic if runtime inspection already proved
+        # a missing API/param and Generator cleanly abstained without hallucinating code.
+        skip_redundant_critic = bool(missing_apis and abstained and not used_fake_api)
+        if self.mode != VerificationMode.FAST and not skip_redundant_critic:
+            critic_prompt = self._build_critic_prompt(
+                prompt=prompt,
+                api_evidence_text=api_evidence_text,
+                answer=answer,
+                code=code,
+                self_tests=None,
+                exec_result=None,
+                abstained=abstained,
+            )
+            critic_resp = await self.critic_client.generate(
+                [
+                    Message(role="system", content=_QA_CRITIC_PROMPT),
+                    Message(role="user", content=critic_prompt),
+                ],
+                temperature=self.temperature,
+                json_mode=True,
+                max_tokens=384,
+            )
+            usages.append(critic_resp.usage)
+
+            critic_data = _extract_json_dict(critic_resp.content)
+            if critic_data is not None:
+                agents_agree = bool(critic_data.get("agrees", True))
+                disagreements = _str_list(critic_data.get("disagreements"))
+                if not agents_agree and not disagreements:
+                    disagreements = ["Critic disagreed with Generator's initial answer."]
+                critic_abstained = bool(critic_data.get("abstained", abstained))
+                raw_confidences.append(
+                    _clamp_score(critic_data.get("confidence_score"), default=0.5)
+                )
+                untested_areas = _merge_unique(
+                    untested_areas, _str_list(critic_data.get("untested_areas"))
+                )
+
+                revised_answer = _str_or_none(critic_data.get("revised_answer"))
+                if revised_answer and len(revised_answer) >= 20 and (
+                    not agents_agree or critic_abstained
+                ):
+                    answer = revised_answer
+                abstained = critic_abstained
+
+        if missing_apis and not used_fake_api:
+            abstained = True
+            if not _has_negative_explanation(answer):
+                facts = "; ".join(r.detail for r in missing_apis)
+                answer = f"{answer}\n\n[Runtime inspection] {facts}"
+
+        return self._finalize_response(
+            answer=answer,
+            code=code,
+            self_tests=None,
+            exec_result=None,
+            api_results=api_results,
+            claims=claims,
+            disagreements=disagreements,
+            untested_areas=untested_areas,
+            agents_agree=agents_agree,
+            abstained=abstained,
+            raw_confidences=raw_confidences,
+            usages=usages,
+        )
+
+    async def _run_qa_debate(
+        self,
+        prompt: str,
+        api_results: list[ApiCheckResult],
+        claims: list[Claim],
+    ) -> VerifiedResponse:
+        api_evidence_text = format_api_evidence(api_results)
+        user_content = prompt if not api_evidence_text else f"{prompt}\n\n{api_evidence_text}"
+        msgs = [
+            Message(role="system", content=_QA_GENERATOR_PROMPT),
+            Message(role="user", content=user_content),
+        ]
+
+        resp_a, resp_b = await asyncio.gather(
+            self.generator_client.generate(
+                msgs, temperature=self.temperature, json_mode=True, max_tokens=384
+            ),
+            self.critic_client.generate(
+                msgs, temperature=self.temperature, json_mode=True, max_tokens=384
+            ),
+        )
+        usages: list[UsageMetrics] = [resp_a.usage, resp_b.usage]
+
+        ans_a, code_a, abs_a, conf_a, unt_a = _parse_qa_payload(resp_a.content)
+        ans_b, code_b, abs_b, conf_b, unt_b = _parse_qa_payload(resp_b.content)
+
+        missing_apis = [r for r in api_results if not r.exists or r.param_exists is False]
+        used_fake_a = self._check_fake_api_usage(code_a, missing_apis)
+        used_fake_b = self._check_fake_api_usage(code_b, missing_apis)
+
+        agree = _qa_candidates_agree(
+            ans_a=ans_a,
+            abs_a=abs_a,
+            used_fake_a=used_fake_a,
+            ans_b=ans_b,
+            abs_b=abs_b,
+            used_fake_b=used_fake_b,
+            api_results=api_results,
+        )
+
+        untested_areas = _merge_unique(unt_a, unt_b)
+        raw_confidences = [conf_a, conf_b]
+        disagreements: list[str] = []
+
+        if agree:
+            answer = ans_b or ans_a
+            code = code_b if (ans_b and not used_fake_b) else code_a
+            abstained = abs_a and abs_b
+            agents_agree = True
+        else:
+            referee_prompt = self._build_qa_debate_prompt(
+                prompt=prompt,
+                api_evidence_text=api_evidence_text,
+                ans_a=ans_a,
+                abs_a=abs_a,
+                conf_a=conf_a,
+                ans_b=ans_b,
+                abs_b=abs_b,
+                conf_b=conf_b,
+            )
+            ref_resp = await self.referee_client.generate(
+                [
+                    Message(role="system", content=_QA_DEBATE_REFEREE_PROMPT),
+                    Message(role="user", content=referee_prompt),
+                ],
+                temperature=self.temperature,
+                json_mode=True,
+                max_tokens=384,
+            )
+            usages.append(ref_resp.usage)
+
+            ref_data = _extract_json_dict(ref_resp.content)
+            answer = ans_b or ans_a
+            code = code_b if not used_fake_b else None
+            abstained = abs_a or abs_b
+            resolved = False
+
+            if ref_data is not None:
+                resolved = bool(ref_data.get("resolved", False))
+                disagreements = _str_list(ref_data.get("disagreements"))
+                final_ans = _str_or_none(ref_data.get("final_answer"))
+                if final_ans and len(final_ans) >= 15:
+                    answer = final_ans
+                abstained = bool(ref_data.get("abstained", abstained))
+                raw_confidences.append(
+                    _clamp_score(ref_data.get("confidence_score"), default=0.5)
+                )
+                untested_areas = _merge_unique(
+                    untested_areas, _str_list(ref_data.get("untested_areas"))
+                )
+
+            if not disagreements:
+                disagreements = ["Agent A and Agent B disagreed in Round 1 independent answers."]
+            agents_agree = bool(api_results and resolved)
+
+        used_fake_final = self._check_fake_api_usage(code, missing_apis)
+        if missing_apis and not used_fake_final:
+            abstained = True
+            if not _has_negative_explanation(answer):
+                facts = "; ".join(r.detail for r in missing_apis)
+                answer = f"{answer}\n\n[Runtime inspection] {facts}"
+
+        return self._finalize_response(
+            answer=answer,
+            code=code,
+            self_tests=None,
+            exec_result=None,
+            api_results=api_results,
+            claims=claims,
+            disagreements=disagreements,
+            untested_areas=untested_areas,
+            agents_agree=agents_agree,
+            abstained=abstained,
+            raw_confidences=raw_confidences,
+            usages=usages,
+        )
+
+    def _finalize_response(
+        self,
+        *,
+        answer: str,
+        code: str | None,
+        self_tests: str | None,
+        exec_result: ExecutionResult | None,
+        api_results: list[ApiCheckResult],
+        claims: list[Claim],
+        disagreements: list[str],
+        untested_areas: list[str],
+        agents_agree: bool,
+        abstained: bool,
+        raw_confidences: list[float],
+        usages: list[UsageMetrics],
+    ) -> VerifiedResponse:
+        missing_apis = [r for r in api_results if not r.exists or r.param_exists is False]
+        used_fake_api = self._check_fake_api_usage(code, missing_apis)
+
+        if exec_result is not None:
+            claims.append(
+                Claim(
+                    text="Generated Python code executed in isolated sandbox.",
+                    status=ClaimStatus.VERIFIED if exec_result.passed else ClaimStatus.DISPUTED,
+                    evidence=(
+                        "Sandbox self-tests passed"
+                        if exec_result.passed
+                        else (exec_result.stderr[:200] or f"exit_code={exec_result.exit_code}")
+                    ),
+                    source="sandbox:subprocess",
+                )
+            )
+
+        if not code and not api_results and not untested_areas:
+            untested_areas.append("No runtime tool or sandbox verification available for this query.")
+        elif code and not self_tests and "No self-tests provided by generator." not in untested_areas:
+            untested_areas.append("No self-tests provided by generator.")
+
+        confidence_score, confidence = calibrate_confidence(
+            has_code=bool(code),
+            exec_result=exec_result,
+            has_self_tests=bool(self_tests),
+            api_results=api_results,
+            used_fake_api_in_code=used_fake_api,
+            agents_agree=agents_agree,
+            abstained=abstained,
+            raw_confidences=raw_confidences,
+        )
+
+        summary_parts = [f"Mode={self.mode.value}"]
+        if api_results:
+            summary_parts.append(f"API Inspector checked {len(api_results)} symbol(s)")
+        if exec_result is not None:
+            summary_parts.append(
+                "Sandbox PASSED" if exec_result.passed else f"Sandbox FAILED (exit={exec_result.exit_code})"
+            )
+        summary_parts.append(f"LLM calls={len(usages)}")
+        if len(usages) > 1:
+            summary_parts.append("Agents agreed" if agents_agree else "Agents disagreed")
+
+        return VerifiedResponse(
+            answer=answer,
+            code=code,
+            confidence=confidence,
+            confidence_score=confidence_score,
+            claims=claims,
+            disagreements=disagreements,
+            untested_areas=untested_areas,
+            execution_result=exec_result,
+            verification_summary=" | ".join(summary_parts),
+            usage=usages,
+        )
+
+    @staticmethod
+    def _pick_best_coding(
+        *,
+        code_a: str | None,
+        tests_a: str | None,
+        a_own: ExecutionResult | None,
+        ans_a: str,
+        code_b: str | None,
+        tests_b: str | None,
+        b_own: ExecutionResult | None,
+        ans_b: str,
+    ) -> tuple[str | None, str | None, ExecutionResult | None, str]:
+        if b_own and b_own.passed:
+            return code_b, tests_b, b_own, ans_b
+        if a_own and a_own.passed:
+            return code_a, tests_a, a_own, ans_a
+        if code_b:
+            return code_b, tests_b, b_own, ans_b
+        return code_a, tests_a, a_own, ans_a
+
+    @staticmethod
+    def _check_fake_api_usage(code: str | None, missing_apis: list[ApiCheckResult]) -> bool:
+        if not code or not missing_apis:
+            return False
+        for item in missing_apis:
+            if not item.exists and code_uses_fake_api(code, fake_target=item.query):
+                return True
+            if item.param_exists is False and code_uses_fake_api(
+                code, fake_param=item.checked_param
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _build_critic_prompt(
+        *,
+        prompt: str,
+        api_evidence_text: str,
+        answer: str,
+        code: str | None,
+        self_tests: str | None,
+        exec_result: ExecutionResult | None,
+        abstained: bool,
+    ) -> str:
+        sections = [f"Question:\n{prompt}"]
+        if api_evidence_text:
+            sections.append(api_evidence_text)
+        if code:
+            sections.append(f"Agent 1 Code:\n```python\n{code}\n```")
+        else:
+            sections.append(f"Agent 1 Answer (abstained={abstained}):\n{answer}")
+        if self_tests:
+            sections.append(f"Agent 1 Self-Tests:\n```python\n{self_tests}\n```")
+        if exec_result is not None:
+            sections.append(
+                f"Sandbox Result: passed={exec_result.passed}, exit_code={exec_result.exit_code}\n"
+                f"stderr:\n{exec_result.stderr or '(empty)'}"
+            )
+        return "\n\n".join(sections)
+
+    @staticmethod
+    def _build_coding_debate_prompt(
+        *,
+        prompt: str,
+        code_a: str | None,
+        tests_a: str | None,
+        a_own: ExecutionResult | None,
+        a_cross: ExecutionResult | None,
+        code_b: str | None,
+        tests_b: str | None,
+        b_own: ExecutionResult | None,
+        b_cross: ExecutionResult | None,
+    ) -> str:
+        def _fmt_exec(label: str, res: ExecutionResult | None) -> str:
+            if res is None:
+                return f"{label}: not run"
+            err = f" | stderr: {res.stderr[:250]}" if res.stderr else ""
+            return f"{label}: passed={res.passed} (exit={res.exit_code}){err}"
+
+        return "\n\n".join(
+            [
+                f"Question:\n{prompt}",
+                (
+                    f"Agent A Code:\n```python\n{code_a or '# missing'}\n```\n"
+                    f"Agent A Tests:\n```python\n{tests_a or '# none'}\n```\n"
+                    f"{_fmt_exec('Agent A own tests', a_own)}\n"
+                    f"{_fmt_exec('Agent A on B tests', a_cross)}"
+                ),
+                (
+                    f"Agent B Code:\n```python\n{code_b or '# missing'}\n```\n"
+                    f"Agent B Tests:\n```python\n{tests_b or '# none'}\n```\n"
+                    f"{_fmt_exec('Agent B own tests', b_own)}\n"
+                    f"{_fmt_exec('Agent B on A tests', b_cross)}"
+                ),
+            ]
+        )
+
+    @staticmethod
+    def _build_qa_debate_prompt(
+        *,
+        prompt: str,
+        api_evidence_text: str,
+        ans_a: str,
+        abs_a: bool,
+        conf_a: float,
+        ans_b: str,
+        abs_b: bool,
+        conf_b: float,
+    ) -> str:
+        sections = [f"Question:\n{prompt}"]
+        if api_evidence_text:
+            sections.append(api_evidence_text)
+        sections.append(f"Agent A Answer (abstained={abs_a}, conf={conf_a:.2f}):\n{ans_a}")
+        sections.append(f"Agent B Answer (abstained={abs_b}, conf={conf_b:.2f}):\n{ans_b}")
+        return "\n\n".join(sections)

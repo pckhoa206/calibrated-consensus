@@ -1,49 +1,108 @@
 # Calibrated Consensus — Trợ lý AI có kiểm chứng đa agent
 
-Hệ thống trợ lý AI đa agent tự kiểm chứng câu trả lời cho **lập trình viên Python**, giúp giảm bịa thông tin (hallucination), minh bạch mức độ chắc chắn và kèm bằng chứng kiểm thử thực tế.
+Hệ thống trợ lý AI đa agent tự kiểm chứng dành cho **lập trình viên Python**, được thiết kế để giảm bịa thông tin (*hallucination*), hiệu chuẩn độ tin cậy (*calibration / ECE*), và hiển thị rõ nguồn kiểm chứng cũng như điểm bất đồng giữa các agent.
 
-Xem phạm vi phiên bản đầu tại [docs/01_mvp_scope.md](docs/01_mvp_scope.md).
+Tài liệu phạm vi phiên bản đầu: [docs/01_mvp_scope.md](docs/01_mvp_scope.md).
+
+---
+
+## Kiến trúc hệ thống (End-to-End)
+
+```text
+Câu hỏi (Web Studio / Benchmark CLI)
+   │
+   ▼
+[1. Runtime API Inspector — 0 token, < 5ms]
+   │  importlib + inspect.signature + inspect.getdoc
+   │  → Xác nhận hàm/tham số Python có tồn tại thật hay không
+   ▼
+[2. Định tuyến theo bài toán & chế độ (Fast / Standard / Deep)]
+   ├──► Nhánh Code (Markdown):
+   │       Generator (Agent A) + Critic (Agent B) sinh code & self-tests
+   │       → Sandbox subprocess (`python -I`, timeout 10s) chạy chéo Cross-Testing
+   │       → Kích hoạt Trọng tài Lượt 3 nếu bất đồng hoặc lỗi Sandbox
+   └──► Nhánh API / Bẫy (JSON):
+           Trả lời độc lập dựa trên bằng chứng API Inspector + quét AST
+           → Kích hoạt Trọng tài Lượt 3 chỉ khi Round 1 bất đồng (Conditional Debate)
+   │
+   ▼
+[3. Evidence-Weighted Calibrator — 0 token]
+   │  Neo confidence_score vào kết quả Sandbox + API Inspector + đồng thuận
+   ▼
+VerifiedResponse (answer, code, confidence, claims/sources, disagreements, untested_areas)
+```
+
+---
+
+## Kết quả thực nghiệm trên 32 câu hỏi song ngữ (`data/eval/python_dev_v1.json`)
+
+Thử nghiệm chạy hoàn toàn cục bộ trên Apple M5 (16 GB RAM) với 2 model mã nguồn mở khác họ (**Alibaba `qwen2.5:3b`** + **Google `gemma3:4b`**), không sử dụng Cloud API:
+
+| Chỉ số | Qwen 3B Baseline | Gemma 4B Baseline | Qwen 3B Consensus (`STANDARD`) | **Qwen 3B + Gemma 4B Debate (`DEEP`)** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Overall Accuracy** | `43.8%` | `53.1%` | `65.6%` | **`87.5%`** (28/32) |
+| **Coding Pass@1** | `16.7%` (2/12) | `50.0%` (6/12) | `41.7%` (5/12) | **`66.7%`** (8/12) |
+| **API Factuality** | `70.0%` (7/10) | `90.0%` (9/10) | `60.0%` (6/10) | **`100.0%`** (10/10) |
+| **Trap Abstention** | `50.0%` (5/10) | `20.0%` (2/10) | `100.0%` (10/10) | **`100.0%`** (10/10) |
+| **Hallucination Rate** | `15.6%` | `25.0%` | **`0.0%`** | **`0.0%`** |
+| **Calibration (ECE)** | `0.4997` | `0.4344` | **`0.1844`** | `0.2250` *(pre-tuning)* |
+| **VI / EN Accuracy** | `43.8% / 43.8%` | `56.2% / 50.0%` | `62.5% / 68.8%` | **`93.8% / 81.2%`** |
+| **Chi phí API** | `$0.00` | `$0.00` | `$0.00` | **`$0.00`** |
+
+### Điểm nhấn kỹ thuật rút ra từ thực nghiệm
+- **Khắc phục điểm mù đơn model:** `gemma3:4b` mạnh về code (`50%`) và API (`90%`) nhưng khi đứng một mình lại sập tới **80% câu bẫy (`Trap = 20%`, bịa `25%`)**. Khi kết hợp với `qwen2.5:3b`, `api_inspector`, Sandbox Cross-Testing và Trọng tài Lượt 3, độ chính xác tổng tăng lên **`87.5%`** và **tỷ lệ bịa thông tin giảm về `0.0%`**.
+- **Tách format theo tác vụ:** Ép model 3B xuất code nhiều dòng trong JSON làm `Coding Pass@1` tụt xuống `0%`; tách nhánh sinh code sang Markdown fenced blocks đã kéo `Pass@1` lên **`41.7%` (`STANDARD`)** và **`66.7%` (`DEEP`)**.
+- **Conditional Debate tiết kiệm chi phí:** 17/32 câu dừng ngay ở 2 lượt gọi khi Round 1 đã đồng thuận hoặc Sandbox cross-test đã phân xử xong.
+
+---
 
 ## Cấu trúc thư mục
 
 ```text
 .
 ├── data/
-│   ├── eval/        # Bộ câu hỏi đánh giá (benchmark dataset)
-│   └── results/     # Kết quả chạy baseline và multi-agent
-├── docs/            # Tài liệu yêu cầu, phạm vi MVP và thiết kế
-├── src/
-│   └── verified_ai/
-│       ├── llm/     # Kết nối local (Ollama) và cloud API
-│       ├── agents/  # Các agent sinh, kiểm chứng và tổng hợp
-│       ├── tools/   # Sandbox chạy code và công cụ kiểm tra API
-│       └── eval/    # Pipeline đo lường và chấm điểm
-└── tests/           # Unit tests & integration tests
+│   ├── eval/python_dev_v1.json   # 32 câu benchmark song ngữ (12 Code, 10 API, 10 Trap)
+│   └── results/                  # Báo cáo benchmark & phản hồi người dùng (gitignored)
+├── docs/01_mvp_scope.md          # Phạm vi MVP v1
+├── src/verified_ai/
+│   ├── llm/                      # Protocol LLMClient + OllamaClient bất đồng bộ (retry & fallback)
+│   ├── tools/                    # Sandbox subprocess (-I, timeout) & Runtime API Inspector (AST + inspect)
+│   ├── agents/                   # SingleAgentBaseline & MultiAgentConsensus (Fast/Standard/Deep)
+│   ├── eval/                     # Bộ chấm điểm (Sandbox + AST + ECE) & Benchmark Runner
+│   └── web/                      # FastAPI + Web Studio UI (http://127.0.0.1:8000)
+└── tests/                        # Unit & API tests (pytest)
 ```
 
-## Cài đặt môi trường
+---
 
+## Cài đặt & Chạy thử
+
+### 1. Cài đặt môi trường & kéo 2 model local
 ```bash
 uv sync
 cp .env.example .env
-```
 
-Khởi chạy model local nhẹ qua Ollama:
+# Bật Ollama (tối ưu cho Apple Silicon 16 GB RAM: nạp sẵn tối đa 2 model)
+OLLAMA_MAX_LOADED_MODELS=2 OLLAMA_KEEP_ALIVE=2m ollama serve
 
-```bash
-ollama serve
+# Ở terminal khác, kéo 2 model nhẹ khác họ (tổng ~5.3 GB)
 ollama pull qwen2.5:3b
+ollama pull gemma3:4b
 ```
 
-## Chạy kiểm thử
-
+### 2. Chạy Web Studio để test trực quan
 ```bash
-uv run pytest
+uv run python -m verified_ai.web
 ```
+Mở trình duyệt tại **http://127.0.0.1:8000** để thử chế độ `Deep Debate`, `Standard`, `Fast`, và bật nút **So sánh Baseline vs. Consensus**.
 
-## Bộ dữ liệu đánh giá (Evaluation Benchmark)
+### 3. Chạy Benchmark CLI & Kiểm thử tự động
+```bash
+# Unit & API tests + Lint
+uv run pytest
+uv run ruff check src tests
 
-Bộ dữ liệu [data/eval/python_dev_v1.json](data/eval/python_dev_v1.json) gồm **32 câu hỏi song ngữ (16 tiếng Việt, 16 tiếng Anh)** dành cho lập trình viên Python, chia 3 nhóm:
-- `coding_execution` (12 câu): Sinh code Python kèm test thực thi tự động.
-- `api_factuality` (10 câu): Hỏi đáp API và tham số thực tế (stdlib, `pydantic`, `httpx`, `pytest`).
-- `trap_abstention` (10 câu): Bẫy hàm/tham số giả, câu hỏi thiếu ngữ cảnh hoặc ngoài phạm vi.
+# Chạy benchmark Baseline vs. Deep Conditional Debate
+uv run python -m verified_ai.eval.runner --mode baseline --model qwen2.5:3b
+uv run python -m verified_ai.eval.runner --mode consensus --verification-mode deep --model qwen2.5:3b --critic-model gemma3:4b
+```
