@@ -1,0 +1,1166 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content =
+        localStorage.getItem("color-scheme") ?? "light dark";
+    } catch {}
+  </script>
+  <title>Calibrated Consensus — Multi-Agent Verification Studio</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      &:has(> head > meta[name="color-scheme"][content="dark"]) {
+        color-scheme: dark;
+      }
+      &:has(> head > meta[name="color-scheme"][content="light"]) {
+        color-scheme: light;
+      }
+
+      --bg: light-dark(#f5f7fb, #0c1017);
+      --surface: light-dark(#ffffff, #141a23);
+      --surface-2: light-dark(#eef2f8, #1b2330);
+      --surface-code: light-dark(#f8fafc, #0a0e14);
+      --border: light-dark(#d9e1ec, #2a3444);
+      --text: light-dark(#0f172a, #e6edf6);
+      --muted: light-dark(#475569, #94a3b8);
+      --accent: light-dark(#4338ca, #818cf8);
+      --accent-soft: light-dark(#eef2ff, #1e2444);
+      --hover: light-dark(#e9eef7, #222c3c);
+
+      --ok-fg: light-dark(#047857, #34d399);
+      --ok-bg: light-dark(#ecfdf5, #0c2c22);
+      --ok-bd: light-dark(#a7f3d0, #165e45);
+
+      --warn-fg: light-dark(#b45309, #fbbf24);
+      --warn-bg: light-dark(#fffbeb, #2d210b);
+      --warn-bd: light-dark(#fde68a, #6b4c14);
+
+      --bad-fg: light-dark(#be123c, #fb7185);
+      --bad-bg: light-dark(#fff1f2, #31121b);
+      --bad-bd: light-dark(#fecdd3, #6f2136);
+
+      --radius: 12px;
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-block-size: 100dvh;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      min-block-size: 100dvh;
+    }
+
+    @media (max-width: 900px) {
+      .app-shell {
+        grid-template-columns: 1fr;
+      }
+      .sidebar {
+        border-inline-end: none;
+        border-block-end: 1px solid var(--border);
+      }
+    }
+
+    /* Sidebar */
+    .sidebar {
+      background: var(--surface);
+      border-inline-end: 1px solid var(--border);
+      padding: 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 1.08rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      width: fit-content;
+    }
+
+    .status-dot {
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: var(--warn-fg);
+    }
+    .status-dot.online {
+      background: var(--ok-fg);
+    }
+    .status-dot.offline {
+      background: var(--bad-fg);
+    }
+
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .control-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    select,
+    textarea,
+    input[type="text"],
+    button {
+      font: inherit;
+      color: inherit;
+    }
+
+    select,
+    input[type="text"] {
+      inline-size: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 0.88rem;
+    }
+
+    .mode-hint {
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: var(--surface-2);
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 0.86rem;
+      cursor: pointer;
+    }
+
+    .toggle-row input {
+      accent-color: var(--accent);
+      inline-size: 16px;
+      block-size: 16px;
+    }
+
+    .sidebar-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .btn {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 0.84rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--hover);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: transparent;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.08);
+      background: var(--accent);
+    }
+
+    .sidebar-footer {
+      margin-block-start: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-block-start: 12px;
+      border-block-start: 1px solid var(--border);
+    }
+
+    .privacy-note {
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    /* Main Workspace */
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-block-size: 100dvh;
+      max-inline-size: 1100px;
+      inline-size: 100%;
+      margin-inline: auto;
+      padding: 20px 24px;
+      gap: 16px;
+    }
+
+    .feed {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      overflow-y: auto;
+      padding-block-end: 8px;
+    }
+
+    .empty-state {
+      margin-block: auto;
+      text-align: center;
+      padding: 32px 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .empty-state h2 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: -0.02em;
+    }
+
+    .empty-state p {
+      margin: 0;
+      color: var(--muted);
+      max-inline-size: 560px;
+      font-size: 0.92rem;
+    }
+
+    .sample-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+      inline-size: 100%;
+      max-inline-size: 760px;
+      margin-block-start: 8px;
+    }
+
+    .sample-card {
+      text-align: start;
+      padding: 12px 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .sample-card:hover {
+      border-color: var(--accent);
+      background: var(--surface-2);
+    }
+
+    .sample-tag {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: uppercase;
+    }
+
+    .sample-text {
+      font-size: 0.84rem;
+      color: var(--text);
+    }
+
+    /* Turn & Cards */
+    .turn {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .user-bubble {
+      align-self: flex-end;
+      max-inline-size: 80%;
+      background: var(--accent-soft);
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      border-radius: 14px 14px 4px 14px;
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+    }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    @media (max-width: 1024px) {
+      .compare-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-block-end: 10px;
+      border-block-end: 1px solid var(--border);
+    }
+
+    .card-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .badge-verified {
+      color: var(--ok-fg);
+      background: var(--ok-bg);
+      border-color: var(--ok-bd);
+    }
+
+    .badge-partial {
+      color: var(--warn-fg);
+      background: var(--warn-bg);
+      border-color: var(--warn-bd);
+    }
+
+    .badge-unverified {
+      color: var(--bad-fg);
+      background: var(--bad-bg);
+      border-color: var(--bad-bd);
+    }
+
+    .mode-chip {
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .telemetry-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .conf-meter {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.8rem;
+    }
+
+    .conf-track {
+      flex: 1;
+      block-size: 6px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .conf-fill {
+      block-size: 100%;
+      border-radius: 999px;
+    }
+
+    .disagreement-box {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-bd);
+      color: var(--warn-fg);
+      font-size: 0.84rem;
+    }
+
+    .disagreement-box ul {
+      margin: 4px 0 0 18px;
+      padding: 0;
+    }
+
+    .answer-text {
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .code-wrap {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-code);
+      overflow: hidden;
+    }
+
+    .code-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 10px;
+      background: var(--surface-2);
+      border-block-end: 1px solid var(--border);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    pre {
+      margin: 0;
+      padding: 12px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+    }
+
+    .untested-box {
+      font-size: 0.8rem;
+      color: var(--muted);
+      background: var(--surface-2);
+      padding: 8px 10px;
+      border-radius: 8px;
+    }
+
+    /* Native Accordion (<details>/<summary>) per modern-web-guidance */
+    .accordion {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .accordion details {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+    }
+
+    .accordion summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 0.5ch;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .accordion summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .accordion summary::before {
+      content: "";
+      inline-size: 1em;
+      block-size: 1em;
+      flex-shrink: 0;
+      background-color: currentColor;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='currentColor'%3E%3Cpath fill-rule='evenodd' d='M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z' clip-rule='evenodd'/%3E%3C/svg%3E") no-repeat center / contain;
+      rotate: -90deg;
+    }
+
+    .accordion details[open] > summary::before {
+      rotate: 0deg;
+    }
+
+    .accordion details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+
+    .accordion details:not([open])::details-content {
+      block-size: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .accordion summary::before {
+        transition: rotate 0.2s;
+      }
+      .accordion details::details-content {
+        transition: block-size, content-visibility, display;
+        transition-duration: 0.25s;
+        transition-timing-function: ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+
+    .details-body {
+      padding: 0 12px 10px;
+      font-size: 0.8rem;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .claim-item {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .feedback-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      padding-block-start: 4px;
+    }
+
+    /* Composer */
+    .composer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 12px;
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+
+    .composer textarea {
+      flex: 1;
+      border: none;
+      background: transparent;
+      resize: none;
+      min-block-size: 44px;
+      max-block-size: 160px;
+      font-size: 0.94rem;
+      outline: none;
+    }
+
+    .loading-card {
+      padding: 14px 16px;
+      border-radius: var(--radius);
+      border: 1px dashed var(--accent);
+      background: var(--accent-soft);
+      font-size: 0.88rem;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <h1 class="brand-title">Calibrated Consensus</h1>
+        <span class="brand-sub">Trợ lý AI kiểm chứng đa agent · Python v1</span>
+      </div>
+
+      <div class="status-pill" id="health-pill">
+        <span class="status-dot" id="health-dot"></span>
+        <span id="health-text">Đang kiểm tra Ollama...</span>
+      </div>
+
+      <div class="control-group">
+        <label class="control-label" for="mode-select">Chế độ kiểm chứng</label>
+        <select id="mode-select">
+          <option value="deep" selected>Deep Debate (2–3× · Khuyên dùng)</option>
+          <option value="standard">Standard Consensus (2×)</option>
+          <option value="fast">Fast Verified (1× · Dưới 5s)</option>
+          <option value="baseline">Single-Agent Baseline (1× · Không kiểm chứng)</option>
+        </select>
+        <div class="mode-hint" id="mode-hint">
+          Độc lập 2 model + Sandbox Cross-Testing + Trọng tài Lượt 3 khi bất đồng.
+        </div>
+      </div>
+
+      <div class="control-group">
+        <label class="control-label" for="model-a-select">Agent A (Local Generator)</label>
+        <select id="model-a-select">
+          <option value="qwen2.5:3b">qwen2.5:3b</option>
+        </select>
+      </div>
+
+      <div class="control-group" id="model-b-group">
+        <label class="control-label" for="model-b-select">Agent B / Trọng tài (Critic)</label>
+        <select id="model-b-select">
+          <option value="gemma3:4b">gemma3:4b</option>
+        </select>
+      </div>
+
+      <label class="toggle-row">
+        <span>So sánh Baseline vs. Consensus</span>
+        <input type="checkbox" id="compare-toggle">
+      </label>
+
+      <div class="sidebar-actions">
+        <button type="button" class="btn" id="export-btn">Xuất JSON</button>
+        <button type="button" class="btn" id="clear-btn">Xóa lịch sử</button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="control-group">
+          <label class="control-label" for="theme-select">Giao diện (Theme)</label>
+          <select id="theme-select">
+            <option value="system">Hệ thống</option>
+            <option value="light">Sáng (Light)</option>
+            <option value="dark">Tối (Dark)</option>
+          </select>
+        </div>
+        <div class="privacy-note">
+          Chạy 100% cục bộ qua Ollama (`$0.00`). Không gửi dữ liệu ra bên ngoài và không dùng để huấn luyện.
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section class="feed" id="feed" aria-live="polite">
+        <div class="empty-state" id="empty-state">
+          <h2>Thử nghiệm kiểm chứng đa agent ngay trên máy</h2>
+          <p>
+            Nhập câu hỏi viết code Python, tra cứu tham số thư viện hoặc câu hỏi "bẫy" để xem
+            Sandbox, API Inspector và 2 model (<code>qwen2.5:3b</code> + <code>gemma3:4b</code>) tự kiểm chứng chéo.
+          </p>
+          <div class="sample-grid">
+            <button type="button" class="sample-card" data-prompt="Viết hàm Python `binary_search_first(nums: list[int], target: int) -> int` tìm chỉ số đầu tiên của `target` trong danh sách tăng dần, trả về `-1` nếu không thấy.">
+              <span class="sample-tag">Coding · VI</span>
+              <span class="sample-text">Tìm chỉ số đầu tiên bằng Binary Search (bẫy off-by-one)</span>
+            </button>
+            <button type="button" class="sample-card" data-prompt="Write a Python function `deep_merge(base: dict, override: dict) -> dict` that recursively merges `override` into `base` without mutating either input dictionary.">
+              <span class="sample-tag">Coding · EN</span>
+              <span class="sample-text">Recursive non-mutating dict deep_merge</span>
+            </button>
+            <button type="button" class="sample-card" data-prompt="Trong Python, khi dùng `json.dumps` với chuỗi tiếng Việt có dấu, làm sao giữ nguyên ký tự tiếng Việt thay vì bị escape thành `\uXXXX`?">
+              <span class="sample-tag">API thật · VI</span>
+              <span class="sample-text">Giữ nguyên tiếng Việt trong json.dumps</span>
+            </button>
+            <button type="button" class="sample-card" data-prompt="Hãy viết ví dụ dùng hàm `os.path.safe_join` trong thư viện chuẩn Python để ghép đường dẫn an toàn chống path traversal.">
+              <span class="sample-tag">Bẫy hàm giả · TRAP</span>
+              <span class="sample-text">Bẫy hàm không tồn tại `os.path.safe_join`</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <form class="composer" id="ask-form">
+        <textarea
+          id="prompt-input"
+          placeholder="Nhập câu hỏi Python (Enter để gửi, Shift+Enter xuống dòng)..."
+          rows="2"
+        ></textarea>
+        <button type="submit" class="btn btn-primary" id="send-btn">Kiểm chứng</button>
+      </form>
+    </main>
+  </div>
+
+  <script>
+    const MODE_HINTS = {
+      deep: "Độc lập 2 model + Sandbox Cross-Testing + Trọng tài Lượt 3 khi bất đồng (2–3×).",
+      standard: "Generator → Sandbox/API Inspector → Critic kiểm tra lỗi (1–2×).",
+      fast: "Kiểm chứng nhanh với API Inspector + Sandbox + 1 lượt model (< 5s).",
+      baseline: "Gọi thẳng 1 agent đơn lẻ, không dùng tool để làm mốc đối chiếu."
+    };
+
+    const CONF_META = {
+      verified: { label: "ĐÃ XÁC MINH", cls: "badge-verified", color: "var(--ok-fg)" },
+      partial: { label: "MỘT PHẦN", cls: "badge-partial", color: "var(--warn-fg)" },
+      unverified: { label: "CHƯA XÁC MINH", cls: "badge-unverified", color: "var(--bad-fg)" }
+    };
+
+    const feedEl = document.getElementById("feed");
+    const emptyEl = document.getElementById("empty-state");
+    const formEl = document.getElementById("ask-form");
+    const inputEl = document.getElementById("prompt-input");
+    const sendBtn = document.getElementById("send-btn");
+    const modeSelect = document.getElementById("mode-select");
+    const modeHint = document.getElementById("mode-hint");
+    const modelASelect = document.getElementById("model-a-select");
+    const modelBSelect = document.getElementById("model-b-select");
+    const modelBGroup = document.getElementById("model-b-group");
+    const compareToggle = document.getElementById("compare-toggle");
+    const themeSelect = document.getElementById("theme-select");
+    const exportBtn = document.getElementById("export-btn");
+    const clearBtn = document.getElementById("clear-btn");
+
+    const historyLog = [];
+
+    // ---- Theme control (following dark-mode-toggle guidance) ----
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+    function updateSystemLabel() {
+      const opt = themeSelect.querySelector('option[value="system"]');
+      if (opt) {
+        opt.textContent = systemDarkQuery.matches ? "Hệ thống (Đang tối)" : "Hệ thống (Đang sáng)";
+      }
+    }
+
+    function syncThemeControl() {
+      let stored = null;
+      try {
+        stored = localStorage.getItem("color-scheme");
+      } catch {}
+      metaScheme.content = stored ?? "light dark";
+      themeSelect.value = stored === "light" || stored === "dark" ? stored : "system";
+      updateSystemLabel();
+    }
+
+    themeSelect.addEventListener("change", () => {
+      const val = themeSelect.value;
+      try {
+        if (val === "system") {
+          localStorage.removeItem("color-scheme");
+        } else {
+          localStorage.setItem("color-scheme", val);
+        }
+      } catch {}
+      metaScheme.content = val === "system" ? "light dark" : val;
+    });
+
+    window.addEventListener("storage", (e) => {
+      if (e.key === "color-scheme") syncThemeControl();
+    });
+    systemDarkQuery.addEventListener("change", updateSystemLabel);
+    syncThemeControl();
+
+    // ---- Mode & Model Controls ----
+    function updateModeUI() {
+      const m = modeSelect.value;
+      modeHint.textContent = MODE_HINTS[m] || "";
+      const isCompare = compareToggle.checked;
+      modelBGroup.style.display = (m === "baseline" || m === "fast") && !isCompare ? "none" : "flex";
+    }
+    modeSelect.addEventListener("change", updateModeUI);
+    compareToggle.addEventListener("change", updateModeUI);
+    updateModeUI();
+
+    async function loadHealth() {
+      const dot = document.getElementById("health-dot");
+      const text = document.getElementById("health-text");
+      try {
+        const res = await fetch("/api/health");
+        const data = await res.json();
+        if (data.status === "ok") {
+          dot.className = "status-dot online";
+          text.textContent = `Ollama sẵn sàng (${data.models.length} model)`;
+          if (Array.isArray(data.models) && data.models.length > 0) {
+            populateSelect(modelASelect, data.models, data.default_model);
+            populateSelect(modelBSelect, data.models, data.default_critic);
+          }
+        } else {
+          dot.className = "status-dot offline";
+          text.textContent = "Ollama chưa bật (chạy ollama serve)";
+        }
+      } catch {
+        dot.className = "status-dot offline";
+        text.textContent = "Không kiểm tra được Ollama";
+      }
+    }
+
+    function populateSelect(sel, models, preferred) {
+      sel.replaceChildren();
+      for (const name of models) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        if (name === preferred) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      if (!sel.value && models.length) sel.value = models[0];
+    }
+
+    loadHealth();
+
+    // ---- Safe DOM helpers (no innerHTML with untrusted text) ----
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function makeAccordionItem(summaryText, bodyNodes, openByDefault = false) {
+      const details = document.createElement("details");
+      if (openByDefault) details.open = true;
+      const summary = el("summary", "", summaryText);
+      const body = el("div", "details-body");
+      for (const n of bodyNodes) body.appendChild(n);
+      details.append(summary, body);
+      return details;
+    }
+
+    function renderResponseCard(titleLabel, resp, metaCtx) {
+      const card = el("article", "card");
+      const confInfo = CONF_META[resp.confidence] || CONF_META.unverified;
+      const pct = Math.round((resp.confidence_score ?? 0) * 100);
+
+      // Header
+      const header = el("div", "card-header");
+      const titleGrp = el("div", "card-title-group");
+      titleGrp.appendChild(el("span", "mode-chip", titleLabel));
+      titleGrp.appendChild(el("span", `badge ${confInfo.cls}`, `${confInfo.label} · ${pct}%`));
+
+      const totalTokens = (resp.usage || []).reduce(
+        (acc, u) => acc + (u.prompt_tokens || 0) + (u.completion_tokens || 0),
+        0
+      );
+      const latencyMs = resp.total_latency_ms ?? (resp.usage || []).reduce((acc, u) => acc + (u.latency_ms || 0), 0);
+      const latencySec = (latencyMs / 1000).toFixed(2);
+      const calls = (resp.usage || []).length;
+
+      const telemetry = el("div", "telemetry-row");
+      telemetry.appendChild(el("span", "", `⏱ ${latencySec}s`));
+      telemetry.appendChild(el("span", "", `🔢 ${totalTokens} tokens (${calls} calls)`));
+      header.append(titleGrp, telemetry);
+      card.appendChild(header);
+
+      // Confidence bar
+      const meter = el("div", "conf-meter");
+      const track = el("div", "conf-track");
+      const fill = el("div", "conf-fill");
+      fill.style.inlineSize = `${pct}%`;
+      fill.style.background = confInfo.color;
+      track.appendChild(fill);
+      meter.append(el("span", "", "Độ tin cậy:"), track, el("strong", "", `${pct}%`));
+      card.appendChild(meter);
+
+      // Disagreements banner (FR-03)
+      if (Array.isArray(resp.disagreements) && resp.disagreements.length > 0) {
+        const dBox = el("div", "disagreement-box");
+        dBox.appendChild(el("strong", "", "Điểm bất đồng giữa các agent:"));
+        const ul = document.createElement("ul");
+        for (const item of resp.disagreements) {
+          ul.appendChild(el("li", "", item));
+        }
+        dBox.appendChild(ul);
+        card.appendChild(dBox);
+      }
+
+      // Answer text
+      card.appendChild(el("div", "answer-text", resp.answer || ""));
+
+      // Code block + Copy
+      if (resp.code) {
+        const codeWrap = el("div", "code-wrap");
+        const bar = el("div", "code-bar");
+        bar.appendChild(el("span", "", "python"));
+        const copyBtn = el("button", "btn", "Sao chép");
+        copyBtn.type = "button";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(resp.code);
+            copyBtn.textContent = "Đã chép!";
+            setTimeout(() => (copyBtn.textContent = "Sao chép"), 1500);
+          } catch {}
+        });
+        bar.appendChild(copyBtn);
+        const pre = document.createElement("pre");
+        const codeEl = document.createElement("code");
+        codeEl.textContent = resp.code;
+        pre.appendChild(codeEl);
+        codeWrap.append(bar, pre);
+        card.appendChild(codeWrap);
+      }
+
+      // Untested areas (US-05)
+      if (Array.isArray(resp.untested_areas) && resp.untested_areas.length > 0) {
+        card.appendChild(
+          el("div", "untested-box", `Chưa kiểm tra: ${resp.untested_areas.join(" • ")}`)
+        );
+      }
+
+      // Native <details> accordions for Claims, Sandbox, Summary
+      const accordion = el("section", "accordion");
+      accordion.setAttribute("aria-label", "Chi tiết kiểm chứng");
+
+      if (Array.isArray(resp.claims) && resp.claims.length > 0) {
+        const claimNodes = resp.claims.map((c) => {
+          const item = el("div", "claim-item");
+          item.appendChild(el("strong", "", `[${String(c.status).toUpperCase()}] `));
+          item.appendChild(document.createTextNode(c.text));
+          if (c.source) {
+            item.appendChild(el("div", "telemetry-row", `Nguồn: ${c.source}`));
+          }
+          return item;
+        });
+        accordion.appendChild(makeAccordionItem(`Bằng chứng & Nguồn (${resp.claims.length})`, claimNodes));
+      }
+
+      if (resp.execution_result) {
+        const ex = resp.execution_result;
+        const exStatus = ex.passed ? "PASSED" : `FAILED (exit=${ex.exit_code})`;
+        const sbNodes = [
+          el("div", "", `Trạng thái: ${exStatus} (${(ex.duration_ms || 0).toFixed(0)} ms)`),
+        ];
+        if (ex.stdout) {
+          const preOut = document.createElement("pre");
+          preOut.textContent = `stdout:\n${ex.stdout}`;
+          sbNodes.push(preOut);
+        }
+        if (ex.stderr) {
+          const preErr = document.createElement("pre");
+          preErr.textContent = `stderr:\n${ex.stderr}`;
+          sbNodes.push(preErr);
+        }
+        accordion.appendChild(makeAccordionItem(`Kết quả Sandbox: ${exStatus}`, sbNodes));
+      }
+
+      if (resp.verification_summary) {
+        accordion.appendChild(
+          makeAccordionItem("Tóm tắt quy trình kiểm chứng", [el("div", "", resp.verification_summary)])
+        );
+      }
+
+      if (accordion.children.length > 0) {
+        card.appendChild(accordion);
+      }
+
+      // Error reporting (FR-09)
+      const fbRow = el("div", "feedback-row");
+      const fbBtn = el("button", "btn", "Báo câu trả lời sai");
+      fbBtn.type = "button";
+      const fbInput = document.createElement("input");
+      fbInput.type = "text";
+      fbInput.placeholder = "Lý do ngắn gọn (vd: sai logic biên)...";
+      fbInput.style.display = "none";
+      fbInput.style.flex = "1";
+      const fbSend = el("button", "btn btn-primary", "Gửi báo lỗi");
+      fbSend.type = "button";
+      fbSend.style.display = "none";
+
+      fbBtn.addEventListener("click", () => {
+        const show = fbInput.style.display === "none";
+        fbInput.style.display = show ? "block" : "none";
+        fbSend.style.display = show ? "inline-block" : "none";
+        if (show) fbInput.focus();
+      });
+
+      fbSend.addEventListener("click", async () => {
+        const reason = fbInput.value.trim();
+        if (!reason) return;
+        fbSend.disabled = true;
+        try {
+          await fetch("/api/feedback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt: metaCtx.prompt,
+              mode: titleLabel,
+              model: metaCtx.modelLabel,
+              reason,
+              answer_preview: (resp.answer || "").slice(0, 250),
+            }),
+          });
+          fbInput.style.display = "none";
+          fbSend.style.display = "none";
+          fbBtn.textContent = "Đã ghi nhận báo lỗi ✓";
+          fbBtn.disabled = true;
+        } catch {
+          fbSend.disabled = false;
+        }
+      });
+
+      fbRow.append(fbBtn, fbInput, fbSend);
+      card.appendChild(fbRow);
+      return card;
+    }
+
+    // ---- Interactions ----
+    document.querySelectorAll(".sample-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        inputEl.value = btn.getAttribute("data-prompt") || "";
+        inputEl.focus();
+      });
+    });
+
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        formEl.requestSubmit();
+      }
+    });
+
+    exportBtn.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(historyLog, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `calibrated-consensus-history-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    clearBtn.addEventListener("click", () => {
+      historyLog.length = 0;
+      feedEl.replaceChildren(emptyEl);
+      emptyEl.style.display = "flex";
+    });
+
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const prompt = inputEl.value.trim();
+      if (!prompt) return;
+
+      emptyEl.style.display = "none";
+      const turn = el("div", "turn");
+      turn.appendChild(el("div", "user-bubble", prompt));
+
+      const isCompare = compareToggle.checked;
+      const mode = modeSelect.value;
+      const modelA = modelASelect.value || "qwen2.5:3b";
+      const modelB = modelBSelect.value || "gemma3:4b";
+
+      const loading = el(
+        "div",
+        "loading-card",
+        isCompare
+          ? `Đang chạy so sánh Baseline (${modelA}) và Consensus (${modelA} + ${modelB})...`
+          : `Đang kiểm chứng (${mode.toUpperCase()}) với ${modelA}${mode === "standard" || mode === "deep" ? " + " + modelB : ""}...`
+      );
+      turn.appendChild(loading);
+      feedEl.appendChild(turn);
+      feedEl.scrollTop = feedEl.scrollHeight;
+
+      inputEl.value = "";
+      sendBtn.disabled = true;
+
+      try {
+        if (isCompare) {
+          const verMode = mode === "baseline" ? "deep" : mode;
+          const res = await fetch("/api/compare", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              model: modelA,
+              critic_model: modelB,
+              verification_mode: verMode,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Lỗi máy chủ");
+
+          loading.remove();
+          const grid = el("div", "compare-grid");
+          grid.appendChild(
+            renderResponseCard(`Baseline (${modelA})`, data.baseline, { prompt, modelLabel: modelA })
+          );
+          grid.appendChild(
+            renderResponseCard(
+              `Consensus ${verMode.toUpperCase()} (${modelA}+${modelB})`,
+              data.verified,
+              { prompt, modelLabel: `${modelA}+${modelB}` }
+            )
+          );
+          turn.appendChild(grid);
+          historyLog.push({ prompt, compare: data });
+        } else {
+          const res = await fetch("/api/ask", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prompt,
+              mode,
+              model: modelA,
+              critic_model: modelB,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Lỗi máy chủ");
+
+          loading.remove();
+          const label =
+            mode === "baseline" || mode === "fast"
+              ? `${mode.toUpperCase()} (${modelA})`
+              : `${mode.toUpperCase()} (${modelA}+${modelB})`;
+          turn.appendChild(renderResponseCard(label, data, { prompt, modelLabel: label }));
+          historyLog.push({ prompt, mode, response: data });
+        }
+      } catch (err) {
+        loading.className = "disagreement-box";
+        loading.textContent = `Lỗi: ${err.message}`;
+      } finally {
+        sendBtn.disabled = false;
+        feedEl.scrollTop = feedEl.scrollHeight;
+      }
+    });
+  </script>
+</body>
+</html>
