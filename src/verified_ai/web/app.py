@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from verified_ai.agents import MultiAgentConsensus, SingleAgentBaseline
@@ -99,6 +99,16 @@ def create_app(
         version="0.1.0",
         description="Interactive Multi-Agent Verification & Calibration Studio",
     )
+
+    @web_app.exception_handler(Exception)
+    async def unhandled_exception_handler(
+        request: Request, exc: Exception
+    ) -> JSONResponse:
+        del request
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"Lỗi máy chủ nội bộ: {exc}"},
+        )
 
     @web_app.get("/")
     async def index() -> FileResponse:

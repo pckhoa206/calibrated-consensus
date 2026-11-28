@@ -1017,7 +1017,7 @@
         if (!reason) return;
         fbSend.disabled = true;
         try {
-          await fetch("/api/feedback", {
+          const res = await fetch("/api/feedback", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -1028,6 +1028,7 @@
               answer_preview: (resp.answer || "").slice(0, 250),
             }),
           });
+          await parseJsonResponse(res);
           fbInput.style.display = "none";
           fbSend.style.display = "none";
           fbBtn.textContent = "Đã ghi nhận báo lỗi ✓";
@@ -1040,6 +1041,27 @@
       fbRow.append(fbBtn, fbInput, fbSend);
       card.appendChild(fbRow);
       return card;
+    }
+
+    async function parseJsonResponse(res) {
+      const raw = await res.text();
+      let data = null;
+      try {
+        data = raw ? JSON.parse(raw) : {};
+      } catch {
+        const snippet = raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+        const timeoutHint =
+          res.status === 524 || res.status === 502 || res.status === 504
+            ? " (có thể Cloudflare tunnel timeout — hãy thử chế độ Standard/Fast hoặc kiểm tra Kaggle)"
+            : "";
+        throw new Error(
+          `HTTP ${res.status}${timeoutHint}${snippet ? `: ${snippet}` : ""}`
+        );
+      }
+      if (!res.ok) {
+        throw new Error((data && data.detail) || `Lỗi máy chủ (HTTP ${res.status})`);
+      }
+      return data;
     }
 
     // ---- Interactions ----
@@ -1114,8 +1136,7 @@
               verification_mode: verMode,
             }),
           });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.detail || "Lỗi máy chủ");
+          const data = await parseJsonResponse(res);
 
           loading.remove();
           const grid = el("div", "compare-grid");
@@ -1142,8 +1163,7 @@
               critic_model: modelB,
             }),
           });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.detail || "Lỗi máy chủ");
+          const data = await parseJsonResponse(res);
 
           loading.remove();
           const label =

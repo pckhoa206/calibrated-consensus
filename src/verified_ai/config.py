@@ -11,6 +11,8 @@ class Settings(BaseModel):
 
     ollama_base_url: str = "http://127.0.0.1:11434"
     local_model: str = "qwen2.5:3b"
+    critic_model: str = "gemma3:4b"
+    remote_api_url: str = ""
     cloud_provider: str = "gemini"
     cloud_model: str = "gemini-2.5-flash"
     gemini_api_key: str = ""
@@ -24,6 +26,8 @@ def load_settings() -> Settings:
     return Settings(
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
         local_model=os.getenv("LOCAL_MODEL", "qwen2.5:3b"),
+        critic_model=os.getenv("CRITIC_MODEL", "gemma3:4b"),
+        remote_api_url=os.getenv("CALIBRATED_REMOTE_URL", ""),
         cloud_provider=os.getenv("CLOUD_PROVIDER", "gemini"),
         cloud_model=os.getenv("CLOUD_MODEL", "gemini-2.5-flash"),
         gemini_api_key=os.getenv("GEMINI_API_KEY", ""),

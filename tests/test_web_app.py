@@ -148,3 +148,20 @@ def test_feedback_endpoint_persists_jsonl(tmp_path: Path) -> None:
     lines = fb_file.read_text(encoding="utf-8").strip().splitlines()
     assert len(lines) == 1
     assert json.loads(lines[0])["reason"] == "Edge case missing"
+
+
+def test_unhandled_exception_returns_json_500(tmp_path: Path) -> None:
+    """Unexpected backend errors should still serialize as JSON with `detail`."""
+
+    def _broken_factory(model_name: str) -> _MockWebLLMClient:
+        raise RuntimeError(f"Simulated crash for {model_name}")
+
+    app = create_app(
+        client_factory=_broken_factory,
+        feedback_path=tmp_path / "feedback.jsonl",
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.post("/api/ask", json={"prompt": "Test crash", "mode": "baseline"})
+    assert resp.status_code == 500
+    data = resp.json()
+    assert "Simulated crash" in data["detail"]

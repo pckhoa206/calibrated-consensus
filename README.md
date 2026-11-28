@@ -112,3 +112,31 @@ uv run python -m verified_ai.eval.runner --mode consensus --verification-mode de
 1. Mở Kaggle → **Create → New Notebook → File → Import Notebook** từ GitHub repo `pckhoa206/calibrated-consensus`, chọn [notebooks/kaggle_demo.ipynb](notebooks/kaggle_demo.ipynb).
 2. Ở thanh **Session options** bên phải: chọn **Accelerator: `GPU T4 x2`** và bật **Internet: `On`**.
 3. Bấm **Run All** → chờ kéo `qwen2.5:3b` & `gemma3:4b`, rồi bấm vào link `https://...trycloudflare.com` để mở Web Studio trực tiếp.
+
+---
+
+## Tích hợp MCP Server vào Antigravity (`Local Scout` tiết kiệm token)
+
+Dự án đi kèm một **MCP Server (`stdio`)** tại [src/verified_ai/mcp_server.py](src/verified_ai/mcp_server.py) giúp AI Agent ngoài (Antigravity / IDE) **không phải tự đọc hàng loạt file để dò đường** trước khi sửa code:
+
+- `locate_edit_targets(repo_path, query, mode="ast"|"verified")`:
+  - **`mode="ast"` (mặc định — 0 LLM, ~0 MB RAM, < 50ms):** Chạy 100% bằng Python thuần (AST + BM25 + Call Graph), không cần bật Ollama. Trả về đúng `file#Lstart-Lend`, chữ ký hàm và danh sách nơi gọi (*callers*).
+  - **`mode="verified"`:** Mở rộng từ khóa và dùng 2 model (`qwen2.5:3b` + `gemma3:4b`) đối chiếu chéo ứng viên; tự động hạ cấp về `ast` nếu backend offline.
+- `ask_project(repo_path, question, mode="fast"|"standard"|"deep")`: Hỏi đáp về codebase kèm trích dẫn `file:line`. Tùy chọn đặt `CALIBRATED_REMOTE_URL=https://...trycloudflare.com` trong `.env` để đẩy phần LLM lên Kaggle GPU (tốn 0 GB RAM máy Mac).
+- `verify_python_api(prompt)` & `run_python_check(code, tests)`: Kiểm chứng API Python runtime (0 token) và chạy code trong sandbox cô lập `python -I`.
+
+Cấu hình mẫu cho `~/.gemini/config/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "calibrated-consensus": {
+      "command": "/ABSOLUTE/PATH/TO/.venv/bin/python",
+      "args": ["-m", "verified_ai.mcp_server"],
+      "env": {
+        "OLLAMA_BASE_URL": "http://127.0.0.1:11434"
+      }
+    }
+  }
+}
+```
