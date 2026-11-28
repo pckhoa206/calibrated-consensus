@@ -165,16 +165,18 @@ def main() -> None:
             sandbox_timeout=float(settings.sandbox_timeout_seconds),
         )
         run_name = f"consensus_{ver_mode.value}"
+        report_model = model_name if critic_name == model_name else f"{model_name}+{critic_name}"
     else:
         agent = SingleAgentBaseline(generator_client)
         run_name = "baseline"
+        report_model = model_name
 
     report = asyncio.run(
         run_benchmark(
             agent,
             dataset,
             run_name=run_name,
-            model=model_name,
+            model=report_model,
             max_concurrency=args.max_concurrency,
             sandbox_timeout=float(settings.sandbox_timeout_seconds),
             limit=args.limit,

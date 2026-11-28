@@ -194,3 +194,146 @@ def test_disagreement_preserved_and_fast_mode_uses_one_call() -> None:
         raw_confidences=[0.9],
     )
     assert score == 0.15 and level == ConfidenceLevel.UNVERIFIED
+
+
+def test_deep_coding_debate_stops_at_two_calls_when_both_pass_cross_tests() -> None:
+    """DEEP coding mode stops at 2 LLM calls when both independent solutions pass cross-tests."""
+    agent_a_md = """```python
+def add(a, b):
+    return a + b
+```
+
+```tests
+assert add(2, 3) == 5
+```"""
+    agent_b_md = """```python
+def add(a: int, b: int) -> int:
+    return a + b
+```
+
+```tests
+assert add(-1, 1) == 0
+```"""
+
+    agent_a = _QueuedFakeClient([agent_a_md], expect_json_mode=False)
+    agent_b = _QueuedFakeClient([agent_b_md], expect_json_mode=False)
+    referee = _QueuedFakeClient([], expect_json_mode=False)
+
+    consensus = MultiAgentConsensus(
+        agent_a,
+        agent_b,
+        referee_client=referee,
+        mode=VerificationMode.DEEP,
+    )
+    resp = asyncio.run(consensus.run("Write a Python function `add(a, b)`"))
+
+    assert len(resp.usage) == 2
+    assert len(referee.prompts) == 0
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+    assert resp.execution_result is not None and resp.execution_result.passed is True
+    assert resp.disagreements == []
+
+
+def test_deep_coding_debate_triggers_referee_when_cross_tests_fail() -> None:
+    """DEEP coding mode triggers Round 3 Referee when cross-testing fails on both candidates."""
+    # Agent A has bug for b==0; Agent A's own tests miss it, Agent B's tests catch it.
+    agent_a_md = """```python
+def safe_div(a, b):
+    return a / b
+```
+
+```tests
+assert safe_div(-10, 2) == -5.0
+```"""
+    # Agent B has bug for negative inputs; Agent B's own tests miss it, Agent A's tests catch it.
+    agent_b_md = """```python
+def safe_div(a, b):
+    if b == 0:
+        return None
+    return abs(a / b)
+```
+
+```tests
+assert safe_div(5, 0) is None
+```"""
+    referee_md = """AGREES: yes
+DISAGREEMENTS: Agent A missed division by zero; Agent B forced abs() on negative inputs.
+UNTESTED: float precision
+
+```python
+def safe_div(a, b):
+    if b == 0:
+        return None
+    return a / b
+```"""
+
+    referee = _QueuedFakeClient([referee_md], expect_json_mode=False)
+    consensus = MultiAgentConsensus(
+        _QueuedFakeClient([agent_a_md], expect_json_mode=False),
+        _QueuedFakeClient([agent_b_md], expect_json_mode=False),
+        referee_client=referee,
+        mode=VerificationMode.DEEP,
+    )
+    resp = asyncio.run(consensus.run("Write a Python function `safe_div(a, b)`"))
+
+    assert len(resp.usage) == 3
+    assert len(referee.prompts) == 1
+    assert "Agent A on B tests: passed=False" in referee.prompts[0][1].content
+    assert "Agent B on A tests: passed=False" in referee.prompts[0][1].content
+    assert resp.execution_result is not None and resp.execution_result.passed is True
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+    assert resp.disagreements
+
+
+def test_deep_qa_debate_triggers_referee_on_disagreement_and_preserves_disagreements() -> None:
+    """DEEP Q&A mode triggers Round 3 Referee when Round 1 answers conflict and logs disagreements."""
+    ans_a = json.dumps(
+        {
+            "answer": "Use `utf8=True` in `json.dumps` to keep Vietnamese characters.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    ans_b = json.dumps(
+        {
+            "answer": "Pass `ensure_ascii=False` to `json.dumps` to preserve Vietnamese UTF-8 characters.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    referee_json = json.dumps(
+        {
+            "resolved": True,
+            "disagreements": ["Agent A hallucinated `utf8=True`; runtime inspect confirms `ensure_ascii`."],
+            "final_answer": "Truyền `ensure_ascii=False` vào `json.dumps` để giữ nguyên ký tự tiếng Việt.",
+            "abstained": False,
+            "untested_areas": [],
+            "confidence_score": 0.9,
+        }
+    )
+
+    referee = _QueuedFakeClient([referee_json], expect_json_mode=True)
+    consensus = MultiAgentConsensus(
+        _QueuedFakeClient([ans_a], expect_json_mode=True),
+        _QueuedFakeClient([ans_b], expect_json_mode=True),
+        referee_client=referee,
+        mode=VerificationMode.DEEP,
+    )
+    resp = asyncio.run(
+        consensus.run("Trong Python, dùng `json.dumps` sao cho giữ nguyên tiếng Việt?")
+    )
+
+    assert len(resp.usage) == 3
+    assert len(referee.prompts) == 1
+    assert "ensure_ascii" in resp.answer
+    assert resp.disagreements == [
+        "Agent A hallucinated `utf8=True`; runtime inspect confirms `ensure_ascii`."
+    ]
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
