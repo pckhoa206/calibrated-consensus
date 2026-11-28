@@ -64,6 +64,7 @@ Thử nghiệm chạy hoàn toàn cục bộ trên Apple M5 (16 GB RAM) với 2 
 │   ├── eval/python_dev_v1.json   # 32 câu benchmark song ngữ (12 Code, 10 API, 10 Trap)
 │   └── results/                  # Báo cáo benchmark & phản hồi người dùng (gitignored)
 ├── docs/01_mvp_scope.md          # Phạm vi MVP v1
+├── notebooks/kaggle_demo.ipynb   # Notebook chạy Web Studio & Benchmark trên GPU Kaggle
 ├── src/verified_ai/
 │   ├── llm/                      # Protocol LLMClient + OllamaClient bất đồng bộ (retry & fallback)
 │   ├── tools/                    # Sandbox subprocess (-I, timeout) & Runtime API Inspector (AST + inspect)
@@ -106,3 +107,8 @@ uv run ruff check src tests
 uv run python -m verified_ai.eval.runner --mode baseline --model qwen2.5:3b
 uv run python -m verified_ai.eval.runner --mode consensus --verification-mode deep --model qwen2.5:3b --critic-model gemma3:4b
 ```
+
+### 4. Chạy trên Kaggle GPU (Miễn phí, không tốn RAM máy cá nhân)
+1. Mở Kaggle → **Create → New Notebook → File → Import Notebook** từ GitHub repo `pckhoa206/calibrated-consensus`, chọn [notebooks/kaggle_demo.ipynb](notebooks/kaggle_demo.ipynb).
+2. Ở thanh **Session options** bên phải: chọn **Accelerator: `GPU T4 x2`** và bật **Internet: `On`**.
+3. Bấm **Run All** → chờ kéo `qwen2.5:3b` & `gemma3:4b`, rồi bấm vào link `https://...trycloudflare.com` để mở Web Studio trực tiếp.
