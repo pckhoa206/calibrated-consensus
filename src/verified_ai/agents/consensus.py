@@ -4,6 +4,7 @@ import ast
 import asyncio
 import json
 import re
+import time
 from typing import Any
 
 from verified_ai.llm import LLMClient, Message
@@ -284,7 +285,7 @@ def calibrate_confidence(
         return 0.50, ConfidenceLevel.PARTIAL
 
     if abstained:
-        return (0.40 if agents_agree else 0.30), ConfidenceLevel.UNVERIFIED
+        return (0.75 if agents_agree else 0.55), ConfidenceLevel.UNVERIFIED
 
     if agents_agree:
         avg = sum(raw_confidences) / len(raw_confidences) if raw_confidences else 0.65
@@ -315,6 +316,7 @@ class MultiAgentConsensus:
 
     async def run(self, prompt: str) -> VerifiedResponse:
         """Execute API inspection, generation, sandbox check, critique/debate, and calibration."""
+        start = time.perf_counter()
         api_results = inspect_prompt_apis(prompt)
         claims = [
             Claim(
@@ -329,12 +331,16 @@ class MultiAgentConsensus:
         is_coding = _is_coding_task(prompt, api_results)
         if self.mode == VerificationMode.DEEP:
             if is_coding:
-                return await self._run_coding_debate(prompt, api_results, claims)
-            return await self._run_qa_debate(prompt, api_results, claims)
+                response = await self._run_coding_debate(prompt, api_results, claims)
+            else:
+                response = await self._run_qa_debate(prompt, api_results, claims)
+        elif is_coding:
+            response = await self._run_coding_pipeline(prompt, api_results, claims)
+        else:
+            response = await self._run_qa_pipeline(prompt, api_results, claims)
 
-        if is_coding:
-            return await self._run_coding_pipeline(prompt, api_results, claims)
-        return await self._run_qa_pipeline(prompt, api_results, claims)
+        response.total_latency_ms = (time.perf_counter() - start) * 1000.0
+        return response
 
     async def _run_coding_pipeline(
         self,
@@ -561,12 +567,37 @@ class MultiAgentConsensus:
                     timeout_seconds=self.sandbox_timeout,
                 )
                 neither_passed = not (a_own and a_own.passed) and not (b_own and b_own.passed)
-                if cand_exec.passed or (neither_passed and _parses_cleanly(revised_code)):
+                if cand_exec.passed:
                     final_code = revised_code
                     final_tests = combined_tests
                     final_exec = cand_exec
                     final_answer = ref_resp.content.strip()
-                    agents_agree = ref_agrees and cand_exec.passed
+                    agents_agree = ref_agrees
+                elif tests_b and tests_b != combined_tests:
+                    ref_b_exec = run_python_sandbox(
+                        revised_code,
+                        tests_b,
+                        timeout_seconds=self.sandbox_timeout,
+                    )
+                    if ref_b_exec.passed:
+                        final_code = revised_code
+                        final_tests = tests_b
+                        final_exec = ref_b_exec
+                        final_answer = ref_resp.content.strip()
+                        agents_agree = False
+                        disagreements.append(
+                            "Referee code passed Agent B's tests but conflicted with Agent A's self-tests."
+                        )
+                    elif neither_passed and _parses_cleanly(revised_code):
+                        final_code = revised_code
+                        final_tests = combined_tests
+                        final_exec = cand_exec
+                        final_answer = ref_resp.content.strip()
+                elif neither_passed and _parses_cleanly(revised_code):
+                    final_code = revised_code
+                    final_tests = combined_tests
+                    final_exec = cand_exec
+                    final_answer = ref_resp.content.strip()
 
         return self._finalize_response(
             answer=final_answer,

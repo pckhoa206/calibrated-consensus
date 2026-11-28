@@ -110,7 +110,11 @@ def _extract_candidate_code(response: VerifiedResponse) -> str:
 
 
 def _usage_totals(response: VerifiedResponse) -> tuple[float, int, float]:
-    latency = sum(u.latency_ms for u in response.usage)
+    latency = (
+        response.total_latency_ms
+        if response.total_latency_ms is not None
+        else sum(u.latency_ms for u in response.usage)
+    )
     tokens = sum(u.prompt_tokens + u.completion_tokens for u in response.usage)
     cost = sum(u.estimated_cost_usd for u in response.usage)
     return latency, tokens, cost

@@ -1,6 +1,7 @@
 """Single-agent baseline returning verbalized confidence without tool verification."""
 
 import json
+import time
 from typing import Any
 
 from verified_ai.llm import LLMClient, Message
@@ -65,6 +66,7 @@ class SingleAgentBaseline:
 
     async def run(self, prompt: str) -> VerifiedResponse:
         """Send one prompt to the underlying LLM and normalize output to VerifiedResponse."""
+        start = time.perf_counter()
         llm_resp = await self.client.generate(
             [
                 Message(role="system", content=_BASELINE_SYSTEM_PROMPT),
@@ -75,6 +77,7 @@ class SingleAgentBaseline:
         )
         answer, code, confidence_score, abstained = _parse_baseline_payload(llm_resp.content)
         confidence = _score_to_confidence_level(confidence_score, abstained)
+        total_latency_ms = (time.perf_counter() - start) * 1000.0
 
         return VerifiedResponse(
             answer=answer,
@@ -83,5 +86,6 @@ class SingleAgentBaseline:
             confidence_score=confidence_score,
             untested_areas=["Single-agent baseline: no sandbox execution or API inspection run."],
             verification_summary="Single-agent baseline (verbalized confidence only).",
+            total_latency_ms=total_latency_ms,
             usage=[llm_resp.usage],
         )
