@@ -641,6 +641,7 @@
       <div class="control-group">
         <label class="control-label" for="mode-select">Chế độ kiểm chứng</label>
         <select id="mode-select">
+          <option value="auto">Auto (Tự chọn Fast / Deep · FR-05)</option>
           <option value="deep" selected>Deep Debate (2–3× · Khuyên dùng)</option>
           <option value="standard">Standard Consensus (2×)</option>
           <option value="fast">Fast Verified (1× · Dưới 5s)</option>
@@ -668,6 +669,11 @@
       <label class="toggle-row">
         <span>So sánh Baseline vs. Consensus</span>
         <input type="checkbox" id="compare-toggle">
+      </label>
+
+      <label class="toggle-row">
+        <span>Cho phép lưu phản hồi (FR-14)</span>
+        <input type="checkbox" id="feedback-toggle" checked>
       </label>
 
       <div class="sidebar-actions">
@@ -732,6 +738,7 @@
 
   <script>
     const MODE_HINTS = {
+      auto: "Tự chọn Fast cho câu hỏi ngắn hoặc Deep Debate cho bài code/phức tạp (FR-05).",
       deep: "Độc lập 2 model + Sandbox Cross-Testing + Trọng tài Lượt 3 khi bất đồng (2–3×).",
       standard: "Generator → Sandbox/API Inspector → Critic kiểm tra lỗi (1–2×).",
       fast: "Kiểm chứng nhanh với API Inspector + Sandbox + 1 lượt model (< 5s).",
@@ -755,6 +762,7 @@
     const modelBSelect = document.getElementById("model-b-select");
     const modelBGroup = document.getElementById("model-b-group");
     const compareToggle = document.getElementById("compare-toggle");
+    const feedbackToggle = document.getElementById("feedback-toggle");
     const themeSelect = document.getElementById("theme-select");
     const exportBtn = document.getElementById("export-btn");
     const clearBtn = document.getElementById("clear-btn");
@@ -1013,6 +1021,11 @@
       });
 
       fbSend.addEventListener("click", async () => {
+        if (!feedbackToggle.checked) {
+          fbBtn.textContent = "Đã tắt lưu phản hồi (FR-14)";
+          fbBtn.disabled = true;
+          return;
+        }
         const reason = fbInput.value.trim();
         if (!reason) return;
         fbSend.disabled = true;

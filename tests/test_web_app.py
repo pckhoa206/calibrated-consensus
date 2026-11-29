@@ -165,3 +165,18 @@ def test_unhandled_exception_returns_json_500(tmp_path: Path) -> None:
     assert resp.status_code == 500
     data = resp.json()
     assert "Simulated crash" in data["detail"]
+
+
+def test_ask_endpoint_auto_mode(tmp_path: Path) -> None:
+    """POST /api/ask with mode='auto' should route cleanly to FAST or DEEP."""
+    app = create_app(
+        client_factory=_MockWebLLMClient,
+        feedback_path=tmp_path / "feedback.jsonl",
+    )
+    client = TestClient(app)
+    resp = client.post(
+        "/api/ask",
+        json={"prompt": "json.dumps?", "mode": "auto", "model": "qwen2.5:3b"},
+    )
+    assert resp.status_code == 200
+    assert "confidence" in resp.json()

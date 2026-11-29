@@ -26,7 +26,7 @@ class AskRequest(BaseModel):
     """Payload for a single verification run."""
 
     prompt: str = Field(min_length=1, max_length=12_000)
-    mode: Literal["baseline", "fast", "standard", "deep"] = "deep"
+    mode: Literal["auto", "baseline", "fast", "standard", "deep"] = "deep"
     model: str = "qwen2.5:3b"
     critic_model: str | None = "gemma3:4b"
 
@@ -62,6 +62,17 @@ def _build_default_client_factory(base_url: str) -> ClientFactory:
         return OllamaClient(model=model_name, base_url=base_url)
 
     return _factory
+
+
+def _select_auto_mode(prompt: str) -> VerificationMode:
+    """Heuristically pick FAST for short simple queries and DEEP for coding/tricky queries."""
+    lowered = prompt.lower()
+    if len(prompt) > 120 or any(
+        kw in lowered
+        for kw in ("viết hàm", "write a", "def ", "class ", "implement", "bug", "error", "lỗi", "so sánh")
+    ):
+        return VerificationMode.DEEP
+    return VerificationMode.FAST
 
 
 def _build_consensus_agent(
@@ -151,11 +162,16 @@ def create_app(
                 agent = SingleAgentBaseline(factory(req.model))
                 return await agent.run(prompt)
 
+            ver_mode = (
+                _select_auto_mode(prompt)
+                if req.mode == "auto"
+                else VerificationMode(req.mode)
+            )
             consensus = _build_consensus_agent(
                 factory=factory,
                 model=req.model,
                 critic_model=req.critic_model,
-                ver_mode=VerificationMode(req.mode),
+                ver_mode=ver_mode,
                 sandbox_timeout=sandbox_timeout,
             )
             return await consensus.run(prompt)
