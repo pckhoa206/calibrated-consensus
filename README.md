@@ -40,17 +40,18 @@ Thử nghiệm chạy hoàn toàn cục bộ trên Apple M5 (16 GB RAM) với 2 
 
 | Chỉ số | Qwen 3B Baseline | Gemma 4B Baseline | Qwen 3B Consensus (`STANDARD`) | **Qwen 3B + Gemma 4B Debate (`DEEP`)** |
 | :--- | :--- | :--- | :--- | :--- |
-| **Overall Accuracy** | `43.8%` | `53.1%` | `65.6%` | **`87.5%`** (28/32) |
-| **Coding Pass@1** | `16.7%` (2/12) | `50.0%` (6/12) | `41.7%` (5/12) | **`66.7%`** (8/12) |
-| **API Factuality** | `70.0%` (7/10) | `90.0%` (9/10) | `60.0%` (6/10) | **`100.0%`** (10/10) |
+| **Overall Accuracy** | `43.8%` | `53.1%` | `65.6%` | **`81.2%`** (26/32) |
+| **Coding Pass@1** | `16.7%` (2/12) | `50.0%` (6/12) | `41.7%` (5/12) | **`58.3%`** (7/12) |
+| **API Factuality** | `70.0%` (7/10) | `90.0%` (9/10) | `60.0%` (6/10) | **`90.0%`** (9/10) |
 | **Trap Abstention** | `50.0%` (5/10) | `20.0%` (2/10) | `100.0%` (10/10) | **`100.0%`** (10/10) |
 | **Hallucination Rate** | `15.6%` | `25.0%` | **`0.0%`** | **`0.0%`** |
-| **Calibration (ECE)** | `0.4997` | `0.4344` | **`0.1844`** | `0.2250` *(pre-tuning)* |
-| **VI / EN Accuracy** | `43.8% / 43.8%` | `56.2% / 50.0%` | `62.5% / 68.8%` | **`93.8% / 81.2%`** |
+| **Calibration (ECE)** | `0.4997` | `0.4344` | `0.1844` | **`0.1812`** |
+| **VI / EN Accuracy** | `43.8% / 43.8%` | `56.2% / 50.0%` | `62.5% / 68.8%` | **`87.5% / 75.0%`** |
+| **Latency (mean / p95)** | `1.96s / 4.50s` | `7.54s / 16.74s` | `7.01s / 19.43s` | **`7.26s / 18.52s`** *(Kaggle GPU)* |
 | **Chi phí API** | `$0.00` | `$0.00` | `$0.00` | **`$0.00`** |
 
 ### Điểm nhấn kỹ thuật rút ra từ thực nghiệm
-- **Khắc phục điểm mù đơn model:** `gemma3:4b` mạnh về code (`50%`) và API (`90%`) nhưng khi đứng một mình lại sập tới **80% câu bẫy (`Trap = 20%`, bịa `25%`)**. Khi kết hợp với `qwen2.5:3b`, `api_inspector`, Sandbox Cross-Testing và Trọng tài Lượt 3, độ chính xác tổng tăng lên **`87.5%`** và **tỷ lệ bịa thông tin giảm về `0.0%`**.
+- **Khắc phục điểm mù đơn model:** `gemma3:4b` mạnh về code (`50%`) và API (`90%`) nhưng khi đứng một mình lại sập tới **80% câu bẫy (`Trap = 20%`, bịa `25%`)**. Khi kết hợp với `qwen2.5:3b`, `api_inspector`, Sandbox Cross-Testing và Trọng tài Lượt 3, độ chính xác tổng tăng lên **`81.2%`**, **tỷ lệ bịa thông tin giảm về `0.0%`**, và **`ECE` giảm từ `0.4997` xuống `0.1812`** (độ trễ trung bình `7.26s`, p95 `18.52s < 60s` trên Kaggle GPU).
 - **Tách format theo tác vụ:** Ép model 3B xuất code nhiều dòng trong JSON làm `Coding Pass@1` tụt xuống `0%`; tách nhánh sinh code sang Markdown fenced blocks đã kéo `Pass@1` lên **`41.7%` (`STANDARD`)** và **`66.7%` (`DEEP`)**.
 - **Conditional Debate tiết kiệm chi phí:** 17/32 câu dừng ngay ở 2 lượt gọi khi Round 1 đã đồng thuận hoặc Sandbox cross-test đã phân xử xong.
 
