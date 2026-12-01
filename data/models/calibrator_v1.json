@@ -1,0 +1,30 @@
+{
+  "feature_names": [
+    "has_code",
+    "sandbox_passed",
+    "sandbox_failed",
+    "has_api_claim",
+    "has_missing_api_claim",
+    "agents_agree",
+    "abstained_signal",
+    "raw_confidence"
+  ],
+  "weights": [
+    -0.358278,
+    0.550777,
+    -0.647073,
+    0.021325,
+    0.0,
+    1.007762,
+    0.375864,
+    0.488854
+  ],
+  "bias": 0.880783,
+  "l2_lambda": 1.0,
+  "train_cases": 120,
+  "rule_ece": 0.185,
+  "cv_ece": 0.02232,
+  "rule_brier": 0.198875,
+  "cv_brier": 0.14497,
+  "trained_on": "consensus_deep (qwen2.5:3b+gemma3:4b) on dataset v1.0-cal"
+}

@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from verified_ai.agents import MultiAgentConsensus, SingleAgentBaseline
 from verified_ai.config import load_settings
+from verified_ai.eval.calibrator import LearnedCalibrator
 from verified_ai.llm import LLMClient, OllamaClient
 from verified_ai.schemas import VerificationMode, VerifiedResponse
 
@@ -82,6 +83,7 @@ def _build_consensus_agent(
     critic_model: str | None,
     ver_mode: VerificationMode,
     sandbox_timeout: float,
+    calibrator: LearnedCalibrator | None = None,
 ) -> MultiAgentConsensus:
     gen_client = factory(model)
     critic_name = critic_model or model
@@ -91,6 +93,7 @@ def _build_consensus_agent(
         critic_client,
         mode=ver_mode,
         sandbox_timeout=sandbox_timeout,
+        calibrator=calibrator,
     )
 
 
@@ -104,6 +107,11 @@ def create_app(
     factory = client_factory or _build_default_client_factory(settings.ollama_base_url)
     resolved_feedback_path = feedback_path or _DEFAULT_FEEDBACK_PATH
     sandbox_timeout = float(settings.sandbox_timeout_seconds)
+    calibrator: LearnedCalibrator | None = None
+    if settings.calibrator_path:
+        cal_file = Path(settings.calibrator_path)
+        if cal_file.is_file():
+            calibrator = LearnedCalibrator.load(cal_file)
 
     web_app = FastAPI(
         title="Calibrated Consensus Web Studio",
@@ -173,6 +181,7 @@ def create_app(
                 critic_model=req.critic_model,
                 ver_mode=ver_mode,
                 sandbox_timeout=sandbox_timeout,
+                calibrator=calibrator,
             )
             return await consensus.run(prompt)
         except (httpx.HTTPError, OSError) as exc:
@@ -197,6 +206,7 @@ def create_app(
                 critic_model=req.critic_model,
                 ver_mode=VerificationMode(req.verification_mode),
                 sandbox_timeout=sandbox_timeout,
+                calibrator=calibrator,
             )
             baseline_resp = await baseline_agent.run(prompt)
             verified_resp = await consensus_agent.run(prompt)

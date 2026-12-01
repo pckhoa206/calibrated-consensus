@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import time
-from typing import Any
+from typing import Any, Protocol
 
 from verified_ai.llm import LLMClient, Message
 from verified_ai.schemas import (
@@ -294,6 +294,14 @@ def calibrate_confidence(
     return 0.35, ConfidenceLevel.UNVERIFIED
 
 
+class CalibratorProtocol(Protocol):
+    """Protocol for an optional learned post-hoc confidence calibrator."""
+
+    def predict_proba(self, response: VerifiedResponse) -> float:
+        """Return calibrated probability in [0, 1] for a VerifiedResponse."""
+        ...
+
+
 class MultiAgentConsensus:
     """Multi-agent verifier supporting FAST, STANDARD, and DEEP (Conditional Debate) modes."""
 
@@ -306,6 +314,7 @@ class MultiAgentConsensus:
         mode: VerificationMode = VerificationMode.STANDARD,
         sandbox_timeout: float = 10.0,
         temperature: float = 0.0,
+        calibrator: CalibratorProtocol | None = None,
     ) -> None:
         self.generator_client = generator_client
         self.critic_client = critic_client or generator_client
@@ -313,6 +322,7 @@ class MultiAgentConsensus:
         self.mode = mode
         self.sandbox_timeout = sandbox_timeout
         self.temperature = temperature
+        self.calibrator = calibrator
 
     async def run(self, prompt: str) -> VerifiedResponse:
         """Execute API inspection, generation, sandbox check, critique/debate, and calibration."""
@@ -883,7 +893,7 @@ class MultiAgentConsensus:
         if len(usages) > 1:
             summary_parts.append("Agents agreed" if agents_agree else "Agents disagreed")
 
-        return VerifiedResponse(
+        response = VerifiedResponse(
             answer=answer,
             code=code,
             confidence=confidence,
@@ -895,6 +905,14 @@ class MultiAgentConsensus:
             verification_summary=" | ".join(summary_parts),
             usage=usages,
         )
+        if self.calibrator is not None and not used_fake_api:
+            cal_prob = round(
+                min(max(float(self.calibrator.predict_proba(response)), 0.0), 1.0),
+                4,
+            )
+            response.confidence_score = cal_prob
+            response.verification_summary += f" [LearnedCalibrator p={cal_prob:.2f}]"
+        return response
 
     @staticmethod
     def _pick_best_coding(

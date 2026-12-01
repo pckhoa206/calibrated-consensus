@@ -13,6 +13,7 @@ class Settings(BaseModel):
     local_model: str = "qwen2.5:3b"
     critic_model: str = "gemma3:4b"
     remote_api_url: str = ""
+    calibrator_path: str = ""
     cloud_provider: str = "gemini"
     cloud_model: str = "gemini-2.5-flash"
     gemini_api_key: str = ""
@@ -28,6 +29,7 @@ def load_settings() -> Settings:
         local_model=os.getenv("LOCAL_MODEL", "qwen2.5:3b"),
         critic_model=os.getenv("CRITIC_MODEL", "gemma3:4b"),
         remote_api_url=os.getenv("CALIBRATED_REMOTE_URL", ""),
+        calibrator_path=os.getenv("CALIBRATOR_PATH", ""),
         cloud_provider=os.getenv("CLOUD_PROVIDER", "gemini"),
         cloud_model=os.getenv("CLOUD_MODEL", "gemini-2.5-flash"),
         gemini_api_key=os.getenv("GEMINI_API_KEY", ""),

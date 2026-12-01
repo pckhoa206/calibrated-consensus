@@ -1,8 +1,10 @@
 """Unit and cross-validation tests for the pure-Python Learned Logistic Calibrator."""
 
+import asyncio
 import json
 from pathlib import Path
 
+from verified_ai.agents.consensus import MultiAgentConsensus
 from verified_ai.eval.calibrator import (
     FEATURE_NAMES,
     LearnedCalibrator,
@@ -23,6 +25,7 @@ from verified_ai.schemas import (
     ClaimStatus,
     ConfidenceLevel,
     ExecutionResult,
+    VerificationMode,
     VerifiedResponse,
 )
 
@@ -177,3 +180,35 @@ def test_train_cv_improves_ece_and_roundtrips_json(tmp_path: Path, monkeypatch) 
     parsed = json.loads(out_path.read_text(encoding="utf-8"))
     assert parsed["train_cases"] == 50
     assert fit_logistic_calibrator([[1.0], [0.0]], [True, False])[0][0] > 0.0
+
+
+class _FailingCodeFakeLLM:
+    async def generate(self, messages, *, temperature=0.0, json_mode=False, max_tokens=None):
+        del messages, temperature, json_mode, max_tokens
+        from verified_ai.llm import LLMResponse
+        from verified_ai.schemas import UsageMetrics
+
+        return LLMResponse(
+            content=(
+                "```python\ndef f():\n    return 1\n```\n"
+                "```tests\nassert f() == 2\n```"
+            ),
+            usage=UsageMetrics(model="fake", prompt_tokens=10, completion_tokens=10),
+        )
+
+
+def test_shipped_calibrator_integrates_with_consensus_guardrails() -> None:
+    """data/models/calibrator_v1.json loads and preserves UNVERIFIED safety on failed sandbox."""
+    model_path = Path(__file__).resolve().parents[1] / "data" / "models" / "calibrator_v1.json"
+    cal = LearnedCalibrator.load(model_path)
+    assert cal.train_cases == 120
+    assert cal.cv_ece < 0.05
+
+    consensus = MultiAgentConsensus(
+        _FailingCodeFakeLLM(),
+        mode=VerificationMode.FAST,
+        calibrator=cal,
+    )
+    resp = asyncio.run(consensus.run("Viết hàm `f()` trả về 2"))
+    assert resp.confidence == ConfidenceLevel.UNVERIFIED
+    assert "[LearnedCalibrator p=" in resp.verification_summary

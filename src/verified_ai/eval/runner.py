@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from verified_ai.agents.baseline import SingleAgentBaseline
 from verified_ai.agents.consensus import MultiAgentConsensus
 from verified_ai.config import load_settings
+from verified_ai.eval.calibrator import LearnedCalibrator
 from verified_ai.eval.dataset import EvalCase, EvalDataset, load_eval_dataset
 from verified_ai.eval.scorer import CaseScore, EvalSummary, score_case, summarize_scores
 from verified_ai.llm.ollama import OllamaClient
@@ -137,6 +138,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--max-concurrency", type=int, default=1)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_RESULTS_DIR)
+    parser.add_argument("--calibrator", type=Path, default=None)
     return parser.parse_args()
 
 
@@ -145,6 +147,14 @@ def main() -> None:
     args = _parse_args()
     settings = load_settings()
     model_name = args.model or settings.local_model
+    cal_path = args.calibrator or (
+        Path(settings.calibrator_path) if settings.calibrator_path else None
+    )
+    calibrator = (
+        LearnedCalibrator.load(cal_path)
+        if cal_path is not None and cal_path.is_file()
+        else None
+    )
 
     dataset = load_eval_dataset(args.dataset)
     generator_client = OllamaClient(model=model_name, base_url=settings.ollama_base_url)
@@ -163,6 +173,7 @@ def main() -> None:
             critic_client,
             mode=ver_mode,
             sandbox_timeout=float(settings.sandbox_timeout_seconds),
+            calibrator=calibrator,
         )
         run_name = f"consensus_{ver_mode.value}"
         report_model = model_name if critic_name == model_name else f"{model_name}+{critic_name}"

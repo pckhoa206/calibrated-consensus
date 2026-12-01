@@ -120,7 +120,11 @@ Bộ dữ liệu [data/eval/calibration_v1.json](data/eval/calibration_v1.json) 
 - **30 câu API Python** từ Python 3 Standard Library (*PSF License*)
 - **30 câu Bẫy từ chối**: 15 câu từ `allenai/coconot` (*ODC-BY*) + 15 bẫy API giả Python
 
-Import notebook [notebooks/kaggle_train_calibrator.ipynb](notebooks/kaggle_train_calibrator.ipynb) trên Kaggle (`GPU T4 x2` + `Internet: On`) rồi bấm **Run All** để chạy 5-fold Cross-Validation (`src/verified_ai/eval/calibrator.py`) và xuất bộ trọng số `/kaggle/working/calibrator_v1.json`.
+Kết quả thực nghiệm trên Kaggle GPU (`qwen2.5:3b + gemma3:4b`, chế độ `DEEP`):
+- **Tập Calibration 120 câu (5-fold CV):** Accuracy **`80.0%`** · Rule ECE `0.1850` → **CV ECE `0.0223`** · Brier `0.1989` → **`0.1450`**
+- **Tập Kiểm thử 32 câu (`python_dev_v1.json`, Zero-shot):** Accuracy **`84.4%`** · `Hallucination = 0.0%` · Rule ECE `0.1766` → **Learned ECE `0.0657`** · Brier `0.1962` → **`0.1277`**
+
+Bộ trọng số đã lưu sẵn tại [data/models/calibrator_v1.json](data/models/calibrator_v1.json). Để bật cho Web Studio hoặc CLI, đặt `CALIBRATOR_PATH=data/models/calibrator_v1.json` trong `.env` (hoặc truyền `--calibrator data/models/calibrator_v1.json` cho benchmark CLI). Có thể chạy lại quá trình huấn luyện bằng [notebooks/kaggle_train_calibrator.ipynb](notebooks/kaggle_train_calibrator.ipynb).
 
 ---
 
