@@ -114,6 +114,14 @@ uv run python -m verified_ai.eval.runner --mode consensus --verification-mode de
 2. Ở thanh **Session options** bên phải: chọn **Accelerator: `GPU T4 x2`** và bật **Internet: `On`**.
 3. Bấm **Run All** → chờ kéo `qwen2.5:3b` & `gemma3:4b`, rồi bấm vào link `https://...trycloudflare.com` để mở Web Studio trực tiếp.
 
+### 5. Huấn luyện Learned Logistic Calibrator trên Kaggle (120 câu chính thống)
+Bộ dữ liệu [data/eval/calibration_v1.json](data/eval/calibration_v1.json) (tách rời hoàn toàn khỏi tập kiểm thử 32 câu) được tổng hợp từ nguồn mở chính thống:
+- **60 câu Coding Python** từ `evalplus/mbppplus` (*Apache-2.0*)
+- **30 câu API Python** từ Python 3 Standard Library (*PSF License*)
+- **30 câu Bẫy từ chối**: 15 câu từ `allenai/coconot` (*ODC-BY*) + 15 bẫy API giả Python
+
+Import notebook [notebooks/kaggle_train_calibrator.ipynb](notebooks/kaggle_train_calibrator.ipynb) trên Kaggle (`GPU T4 x2` + `Internet: On`) rồi bấm **Run All** để chạy 5-fold Cross-Validation (`src/verified_ai/eval/calibrator.py`) và xuất bộ trọng số `/kaggle/working/calibrator_v1.json`.
+
 ---
 
 ## Tích hợp MCP Server vào Antigravity (`Local Scout` tiết kiệm token)
