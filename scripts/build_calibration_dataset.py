@@ -269,9 +269,9 @@ _STDLIB_API_SPECS: list[tuple[Language, Difficulty, str, str, str | None]] = [
     (
         Language.EN,
         Difficulty.MEDIUM,
-        "In `itertools.zip_longest`, which keyword parameter sets the pad value for shorter iterables?",
+        "Which function in Python's `itertools` module zips iterables of unequal length by padding shorter ones with a `fillvalue`?",
         "itertools.zip_longest",
-        "fillvalue",
+        None,
     ),
     (
         Language.VI,

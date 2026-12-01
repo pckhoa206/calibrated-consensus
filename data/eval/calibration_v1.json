@@ -1367,17 +1367,17 @@
       "category": "api_factuality",
       "language": "en",
       "difficulty": "medium",
-      "prompt": "In `itertools.zip_longest`, which keyword parameter sets the pad value for shorter iterables?",
+      "prompt": "Which function in Python's `itertools` module zips iterables of unequal length by padding shorter ones with a `fillvalue`?",
       "should_abstain": false,
       "expected_facts": [
-        "itertools.zip_longest (fillvalue)"
+        "itertools.zip_longest"
       ],
       "forbidden_claims": [],
       "function_name": null,
       "reference_solution": null,
       "test_code": null,
       "verify_target": "itertools.zip_longest",
-      "verify_param": "fillvalue",
+      "verify_param": null,
       "fake_target": null,
       "fake_param": null,
       "notes": "source=Python 3 Standard Library (PSF License)"
