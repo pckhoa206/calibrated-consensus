@@ -2,7 +2,7 @@
 
 Hệ thống trợ lý AI đa agent tự kiểm chứng dành cho **lập trình viên Python**, được thiết kế để giảm bịa thông tin (*hallucination*), hiệu chuẩn độ tin cậy (*calibration / ECE*), và hiển thị rõ nguồn kiểm chứng cũng như điểm bất đồng giữa các agent.
 
-Tài liệu phạm vi phiên bản đầu: [docs/01_mvp_scope.md](docs/01_mvp_scope.md).
+Tài liệu phạm vi phiên bản đầu: [docs/01_mvp_scope.md](docs/01_mvp_scope.md) · Bài tổng kết kỹ thuật & bài học thực nghiệm: [docs/case_study.md](docs/case_study.md).
 
 ---
 
