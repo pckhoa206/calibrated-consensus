@@ -158,6 +158,7 @@ def create_app(
             "models": models,
             "default_model": settings.local_model,
             "default_critic": "gemma3:4b" if "gemma3:4b" in models or not models else models[0],
+            "calibrator_active": calibrator is not None,
         }
 
     @web_app.post("/api/ask", response_model=VerifiedResponse)
