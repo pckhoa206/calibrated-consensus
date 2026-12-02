@@ -21,6 +21,7 @@ class OllamaClient:
         transport: httpx.AsyncBaseTransport | None = None,
         max_retries: int = 2,
         retry_backoff_seconds: float = 0.5,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.model = model
         self.base_url = base_url.rstrip("/")
@@ -28,6 +29,44 @@ class OllamaClient:
         self._transport = transport
         self.max_retries = max_retries
         self.retry_backoff_seconds = retry_backoff_seconds
+        self._http_client = http_client
+
+    async def _send_with_retries(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        base_payload: dict[str, Any],
+        *,
+        json_mode: bool,
+    ) -> dict[str, Any]:
+        last_exc: Exception | None = None
+        saw_5xx = False
+
+        for attempt in range(self.max_retries + 1):
+            payload = dict(base_payload)
+            is_final_attempt = attempt == self.max_retries
+            if json_mode and not (is_final_attempt and saw_5xx):
+                payload["format"] = "json"
+
+            try:
+                response = await client.post(url, json=payload, timeout=self.timeout)
+                if response.status_code >= 500:
+                    saw_5xx = True
+                    response.raise_for_status()
+                response.raise_for_status()
+                return dict(response.json())
+            except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
+                is_retryable = isinstance(exc, httpx.TimeoutException) or (
+                    isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+                )
+                last_exc = exc
+                if not is_retryable or is_final_attempt:
+                    raise
+                if self.retry_backoff_seconds > 0:
+                    await asyncio.sleep(self.retry_backoff_seconds * (attempt + 1))
+
+        assert last_exc is not None
+        raise last_exc
 
     async def generate(
         self,
@@ -50,40 +89,25 @@ class OllamaClient:
         }
 
         start = time.perf_counter()
-        last_exc: Exception | None = None
-        saw_5xx = False
-
-        async with httpx.AsyncClient(
-            base_url=self.base_url,
-            timeout=self.timeout,
-            transport=self._transport,
-        ) as client:
-            for attempt in range(self.max_retries + 1):
-                payload = dict(base_payload)
-                is_final_attempt = attempt == self.max_retries
-                if json_mode and not (is_final_attempt and saw_5xx):
-                    payload["format"] = "json"
-
-                try:
-                    response = await client.post("/api/chat", json=payload)
-                    if response.status_code >= 500:
-                        saw_5xx = True
-                        response.raise_for_status()
-                    response.raise_for_status()
-                    data = response.json()
-                    break
-                except (httpx.TimeoutException, httpx.HTTPStatusError) as exc:
-                    is_retryable = isinstance(exc, httpx.TimeoutException) or (
-                        isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
-                    )
-                    last_exc = exc
-                    if not is_retryable or is_final_attempt:
-                        raise
-                    if self.retry_backoff_seconds > 0:
-                        await asyncio.sleep(self.retry_backoff_seconds * (attempt + 1))
-            else:
-                assert last_exc is not None
-                raise last_exc
+        if self._http_client is not None:
+            data = await self._send_with_retries(
+                self._http_client,
+                f"{self.base_url}/api/chat",
+                base_payload,
+                json_mode=json_mode,
+            )
+        else:
+            async with httpx.AsyncClient(
+                base_url=self.base_url,
+                timeout=self.timeout,
+                transport=self._transport,
+            ) as client:
+                data = await self._send_with_retries(
+                    client,
+                    "/api/chat",
+                    base_payload,
+                    json_mode=json_mode,
+                )
 
         latency_ms = (time.perf_counter() - start) * 1000.0
         content = data.get("message", {}).get("content", "")

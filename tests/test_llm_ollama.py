@@ -142,3 +142,36 @@ def test_ollama_client_retries_on_500_and_falls_back_from_json_mode() -> None:
     assert seen_payloads[1].get("format") == "json"
     assert "format" not in seen_payloads[2]
     assert result.content == '{"answer": "ok"}'
+
+
+def test_ollama_client_reuses_injected_shared_http_client() -> None:
+    """Injected shared httpx.AsyncClient should be reused across calls and remain open."""
+    call_count = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        return httpx.Response(
+            200,
+            json={
+                "message": {"role": "assistant", "content": f"reply-{call_count}"},
+                "done_reason": "stop",
+                "prompt_eval_count": 5,
+                "eval_count": 2,
+            },
+        )
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as shared_client:
+            client = OllamaClient(
+                base_url="http://127.0.0.1:11434",
+                http_client=shared_client,
+            )
+            r1 = await client.generate([Message(role="user", content="1")])
+            r2 = await client.generate([Message(role="user", content="2")])
+            assert r1.content == "reply-1"
+            assert r2.content == "reply-2"
+            assert shared_client.is_closed is False
+
+    asyncio.run(_run())
+    assert call_count == 2

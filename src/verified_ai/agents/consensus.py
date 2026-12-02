@@ -25,7 +25,7 @@ from verified_ai.tools.api_inspector import (
     format_api_evidence,
     inspect_prompt_apis,
 )
-from verified_ai.tools.sandbox import extract_python_code, run_python_sandbox
+from verified_ai.tools.sandbox import extract_python_code, run_python_sandbox_async
 
 _CODING_PROMPT_RE = re.compile(
     r"\bviết hàm\b|\bwrite (?:a )?python function\b|\bimplement\b.*\bfunction\b|\bdef [a-z_][a-z0-9_]*\s*\(",
@@ -464,7 +464,7 @@ class MultiAgentConsensus:
                 detail="Running Python sandbox",
             )
             t_sb = time.perf_counter()
-            exec_result = run_python_sandbox(
+            exec_result = await run_python_sandbox_async(
                 code,
                 self_tests or "",
                 timeout_seconds=self.sandbox_timeout,
@@ -532,7 +532,7 @@ class MultiAgentConsensus:
                 disagreements = ["Critic flagged potential logic or edge-case issues."]
 
             if revised_code and revised_code != code:
-                cand_exec = run_python_sandbox(
+                cand_exec = await run_python_sandbox_async(
                     revised_code,
                     self_tests or "",
                     timeout_seconds=self.sandbox_timeout,
@@ -633,25 +633,19 @@ class MultiAgentConsensus:
             detail="Cross-testing Agent A & B",
         )
         t_sb = time.perf_counter()
-        a_own = (
-            run_python_sandbox(code_a, tests_a or "", timeout_seconds=self.sandbox_timeout)
-            if code_a
-            else None
-        )
-        b_own = (
-            run_python_sandbox(code_b, tests_b or "", timeout_seconds=self.sandbox_timeout)
-            if code_b
-            else None
-        )
-        a_cross = (
-            run_python_sandbox(code_a, tests_b, timeout_seconds=self.sandbox_timeout)
-            if code_a and tests_b
-            else None
-        )
-        b_cross = (
-            run_python_sandbox(code_b, tests_a, timeout_seconds=self.sandbox_timeout)
-            if code_b and tests_a
-            else None
+
+        async def _run_if(cond: bool, src: str | None, tst: str | None) -> ExecutionResult | None:
+            if not cond or not src:
+                return None
+            return await run_python_sandbox_async(
+                src, tst or "", timeout_seconds=self.sandbox_timeout
+            )
+
+        a_own, b_own, a_cross, b_cross = await asyncio.gather(
+            _run_if(bool(code_a), code_a, tests_a),
+            _run_if(bool(code_b), code_b, tests_b),
+            _run_if(bool(code_a and tests_b), code_a, tests_b),
+            _run_if(bool(code_b and tests_a), code_b, tests_a),
         )
 
         a_all_pass = bool(a_own and a_own.passed and (a_cross is None or a_cross.passed))
@@ -773,7 +767,7 @@ class MultiAgentConsensus:
             agents_agree = False
 
             if revised_code:
-                cand_exec = run_python_sandbox(
+                cand_exec = await run_python_sandbox_async(
                     revised_code,
                     combined_tests or "",
                     timeout_seconds=self.sandbox_timeout,
@@ -786,7 +780,7 @@ class MultiAgentConsensus:
                     final_answer = ref_resp.content.strip()
                     agents_agree = ref_agrees
                 elif tests_b and tests_b != combined_tests:
-                    ref_b_exec = run_python_sandbox(
+                    ref_b_exec = await run_python_sandbox_async(
                         revised_code,
                         tests_b,
                         timeout_seconds=self.sandbox_timeout,

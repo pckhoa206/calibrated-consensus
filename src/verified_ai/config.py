@@ -19,6 +19,8 @@ class Settings(BaseModel):
     gemini_api_key: str = ""
     max_verification_cost_multiplier: float = 3.0
     sandbox_timeout_seconds: int = 10
+    max_concurrent_requests: int = 4
+    max_queued_requests: int = 16
 
 
 def load_settings() -> Settings:
@@ -37,4 +39,6 @@ def load_settings() -> Settings:
             os.getenv("MAX_VERIFICATION_COST_MULTIPLIER", "3.0")
         ),
         sandbox_timeout_seconds=int(os.getenv("SANDBOX_TIMEOUT_SECONDS", "10")),
+        max_concurrent_requests=max(1, int(os.getenv("MAX_CONCURRENT_REQUESTS", "4"))),
+        max_queued_requests=max(0, int(os.getenv("MAX_QUEUED_REQUESTS", "16"))),
     )

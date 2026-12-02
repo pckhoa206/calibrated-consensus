@@ -381,3 +381,113 @@ def test_ask_stream_emits_keepalive_heartbeat(
     events, comments = _parse_sse_frames(raw_body)
     assert ": keep-alive" in comments
     assert any(name == "result" for name, _ in events)
+
+
+def test_ask_stream_queues_and_returns_429_when_overloaded(tmp_path: Path) -> None:
+    """Requests beyond max_concurrent should queue with SSE queue events; excess get HTTP 429."""
+
+    async def _run() -> None:
+        started_event = asyncio.Event()
+        release_event = asyncio.Event()
+
+        class _GatedClient(_MockWebLLMClient):
+            async def generate(
+                self,
+                messages: list[Message],
+                *,
+                temperature: float = 0.0,
+                json_mode: bool = False,
+                max_tokens: int | None = None,
+            ) -> LLMResponse:
+                started_event.set()
+                await release_event.wait()
+                return await super().generate(
+                    messages,
+                    temperature=temperature,
+                    json_mode=json_mode,
+                    max_tokens=max_tokens,
+                )
+
+        app = create_app(
+            client_factory=_GatedClient,
+            feedback_path=tmp_path / "feedback.jsonl",
+            max_concurrent_requests=1,
+            max_queued_requests=1,
+        )
+
+        async def _stream_ask(client: httpx.AsyncClient, prompt: str) -> tuple[int, str]:
+            async with client.stream(
+                "POST",
+                "/api/ask/stream",
+                json={"prompt": prompt, "mode": "baseline", "model": "qwen2.5:3b"},
+            ) as resp:
+                body = await resp.aread()
+                return resp.status_code, body.decode("utf-8")
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            task1 = asyncio.create_task(_stream_ask(client, "First prompt"))
+            await asyncio.wait_for(started_event.wait(), timeout=2.0)
+
+            task2 = asyncio.create_task(_stream_ask(client, "Second prompt"))
+            for _ in range(40):
+                health_mid = (await client.get("/api/health")).json()
+                if health_mid["active_requests"] == 1 and health_mid["queued_requests"] == 1:
+                    break
+                await asyncio.sleep(0.01)
+
+            assert health_mid["active_requests"] == 1
+            assert health_mid["queued_requests"] == 1
+
+            resp3 = await client.post(
+                "/api/ask/stream",
+                json={"prompt": "Third prompt", "mode": "baseline", "model": "qwen2.5:3b"},
+            )
+            assert resp3.status_code == 429
+            assert "quá tải" in resp3.json()["detail"].lower()
+
+            release_event.set()
+            status1, body1 = await asyncio.wait_for(task1, timeout=5.0)
+            status2, body2 = await asyncio.wait_for(task2, timeout=5.0)
+
+            assert status1 == 200
+            assert status2 == 200
+
+            events1, _ = _parse_sse_frames(body1)
+            events2, _ = _parse_sse_frames(body2)
+            assert any(name == "result" for name, _ in events1)
+            assert any(name == "result" for name, _ in events2)
+
+            queue_steps = [
+                payload
+                for name, payload in events2
+                if name == "step" and payload.get("node") == "queue"
+            ]
+            assert any(step.get("status") == "running" for step in queue_steps)
+            assert any(step.get("status") == "done" for step in queue_steps)
+
+            health_after = (await client.get("/api/health")).json()
+            assert health_after["active_requests"] == 0
+            assert health_after["queued_requests"] == 0
+
+    asyncio.run(_run())
+
+
+def test_app_lifespan_and_health_concurrency_fields(tmp_path: Path) -> None:
+    """Entering TestClient context should run FastAPI lifespan and expose limiter stats."""
+    app = create_app(
+        client_factory=_MockWebLLMClient,
+        feedback_path=tmp_path / "feedback.jsonl",
+        max_concurrent_requests=3,
+        max_queued_requests=7,
+    )
+    with TestClient(app) as client:
+        resp = client.get("/api/health")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["max_concurrent_requests"] == 3
+        assert data["max_queued_requests"] == 7
+        assert data["active_requests"] == 0
+        assert data["queued_requests"] == 0

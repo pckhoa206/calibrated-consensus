@@ -17,7 +17,11 @@ from verified_ai.tools.repo_scout import (
     format_scout_report_markdown,
     scout_repository,
 )
-from verified_ai.tools.sandbox import extract_python_code, run_python_sandbox
+from verified_ai.tools.sandbox import (
+    extract_python_code,
+    run_python_sandbox,
+    run_python_sandbox_async,
+)
 
 __all__ = [
     "ApiCheckResult",
@@ -34,5 +38,6 @@ __all__ = [
     "format_scout_report_markdown",
     "inspect_prompt_apis",
     "run_python_sandbox",
+    "run_python_sandbox_async",
     "scout_repository",
 ]

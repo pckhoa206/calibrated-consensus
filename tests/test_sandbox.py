@@ -1,6 +1,16 @@
 """Unit tests for the subprocess-isolated Python execution sandbox."""
 
-from verified_ai.tools import extract_python_code, run_python_sandbox
+import asyncio
+import time
+from contextlib import suppress
+
+import pytest
+
+from verified_ai.tools import (
+    extract_python_code,
+    run_python_sandbox,
+    run_python_sandbox_async,
+)
 
 
 def test_extract_python_code_from_markdown() -> None:
@@ -50,3 +60,74 @@ def test_sandbox_kills_infinite_loop_on_timeout() -> None:
     assert result.passed is False
     assert result.exit_code == -1
     assert "timed out" in result.stderr.lower()
+
+
+def test_sandbox_async_passes_and_timeout() -> None:
+    """run_python_sandbox_async should pass valid assertions and kill infinite loops."""
+
+    async def _run() -> None:
+        ok = await run_python_sandbox_async(
+            "def mul(a: int, b: int) -> int:\n    return a * b\n",
+            "import pytest\nassert mul(3, 4) == 12\n",
+            timeout_seconds=5.0,
+        )
+        assert ok.passed is True
+        assert ok.exit_code == 0
+
+        timed_out = await run_python_sandbox_async(
+            "while True:\n    pass\n", timeout_seconds=0.3
+        )
+        assert timed_out.passed is False
+        assert timed_out.exit_code == -1
+        assert "timed out" in timed_out.stderr.lower()
+
+    asyncio.run(_run())
+
+
+def test_sandbox_async_does_not_block_event_loop() -> None:
+    """Concurrent asyncio tasks must keep ticking while run_python_sandbox_async runs."""
+
+    async def _run() -> None:
+        ticks = 0
+        stop = False
+
+        async def _ticker() -> None:
+            nonlocal ticks
+            while not stop:
+                await asyncio.sleep(0.03)
+                ticks += 1
+
+        ticker_task = asyncio.create_task(_ticker())
+        res = await run_python_sandbox_async(
+            "import time\ntime.sleep(0.25)\nprint('done')\n",
+            timeout_seconds=5.0,
+        )
+        stop = True
+        await ticker_task
+        assert res.passed is True
+        assert ticks >= 3
+
+    asyncio.run(_run())
+
+
+def test_sandbox_async_cancellation_kills_child_promptly() -> None:
+    """Cancelling run_python_sandbox_async must kill the child process cleanly."""
+
+    async def _run() -> None:
+        task = asyncio.create_task(
+            run_python_sandbox_async(
+                "import time\ntime.sleep(10)\n",
+                timeout_seconds=10.0,
+            )
+        )
+        await asyncio.sleep(0.1)
+        t0 = time.perf_counter()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 1.5
+        with suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run())

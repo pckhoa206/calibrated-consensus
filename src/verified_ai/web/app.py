@@ -4,8 +4,8 @@ import asyncio
 import inspect
 import json
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -64,11 +64,64 @@ class FeedbackRequest(BaseModel):
     answer_preview: str = ""
 
 
-def _build_default_client_factory(base_url: str) -> ClientFactory:
+def _build_default_client_factory(
+    base_url: str,
+    get_http_client: Callable[[], httpx.AsyncClient | None] | None = None,
+) -> ClientFactory:
     def _factory(model_name: str) -> LLMClient:
-        return OllamaClient(model=model_name, base_url=base_url)
+        shared = get_http_client() if get_http_client is not None else None
+        return OllamaClient(model=model_name, base_url=base_url, http_client=shared)
 
     return _factory
+
+
+class _ConcurrencyLimiter:
+    """Bounded async slot + queue limiter to protect local/GPU inference."""
+
+    def __init__(self, *, max_concurrent: int, max_queued: int) -> None:
+        self.max_concurrent = max(1, max_concurrent)
+        self.max_queued = max(0, max_queued)
+        self._semaphore = asyncio.Semaphore(self.max_concurrent)
+        self.active = 0
+        self.queued = 0
+
+    def try_reserve(self) -> bool:
+        if self.active + self.queued >= self.max_concurrent + self.max_queued:
+            return False
+        self.queued += 1
+        return True
+
+    def cancel_reservation(self) -> None:
+        self.queued = max(0, self.queued - 1)
+
+    @asynccontextmanager
+    async def acquire_reserved(
+        self,
+        *,
+        on_wait: Callable[[int], Awaitable[None]] | None = None,
+        on_ready: Callable[[float], Awaitable[None]] | None = None,
+    ) -> AsyncIterator[None]:
+        waited = self._semaphore.locked() or self.active >= self.max_concurrent
+        acquired = False
+        counted_in_queue = True
+        t_wait = time.perf_counter() if waited else 0.0
+        try:
+            if waited and on_wait is not None:
+                await on_wait(self.queued)
+            await self._semaphore.acquire()
+            acquired = True
+            self.queued = max(0, self.queued - 1)
+            counted_in_queue = False
+            self.active += 1
+            if waited and on_ready is not None:
+                await on_ready((time.perf_counter() - t_wait) * 1000.0)
+            yield
+        finally:
+            if acquired:
+                self.active -= 1
+                self._semaphore.release()
+            elif counted_in_queue:
+                self.queued = max(0, self.queued - 1)
 
 
 def _select_auto_mode(prompt: str) -> VerificationMode:
@@ -163,22 +216,61 @@ def create_app(
     *,
     client_factory: ClientFactory | None = None,
     feedback_path: Path | None = None,
+    max_concurrent_requests: int | None = None,
+    max_queued_requests: int | None = None,
 ) -> FastAPI:
     """Create and configure the Calibrated Consensus FastAPI app."""
     settings = load_settings()
-    factory = client_factory or _build_default_client_factory(settings.ollama_base_url)
+    http_state: dict[str, httpx.AsyncClient | None] = {"client": None}
+
+    def _get_http_client() -> httpx.AsyncClient | None:
+        client = http_state["client"]
+        if client is not None and not client.is_closed:
+            return client
+        return None
+
+    factory = client_factory or _build_default_client_factory(
+        settings.ollama_base_url, _get_http_client
+    )
     resolved_feedback_path = feedback_path or _DEFAULT_FEEDBACK_PATH
     sandbox_timeout = float(settings.sandbox_timeout_seconds)
+    limiter = _ConcurrencyLimiter(
+        max_concurrent=(
+            settings.max_concurrent_requests
+            if max_concurrent_requests is None
+            else max_concurrent_requests
+        ),
+        max_queued=(
+            settings.max_queued_requests
+            if max_queued_requests is None
+            else max_queued_requests
+        ),
+    )
     calibrator: LearnedCalibrator | None = None
     if settings.calibrator_path:
         cal_file = Path(settings.calibrator_path)
         if cal_file.is_file():
             calibrator = LearnedCalibrator.load(cal_file)
 
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        client = httpx.AsyncClient(
+            base_url=settings.ollama_base_url.rstrip("/"),
+            timeout=120.0,
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+        )
+        http_state["client"] = client
+        try:
+            yield
+        finally:
+            http_state["client"] = None
+            await client.aclose()
+
     web_app = FastAPI(
         title="Calibrated Consensus Web Studio",
         version="0.1.0",
         description="Interactive Multi-Agent Verification & Calibration Studio",
+        lifespan=_lifespan,
     )
 
     @web_app.exception_handler(Exception)
@@ -200,17 +292,21 @@ def create_app(
         base = settings.ollama_base_url.rstrip("/")
         models: list[str] = []
         status = "offline"
+        shared_client = _get_http_client()
         try:
-            async with httpx.AsyncClient(base_url=base, timeout=2.0) as client:
-                resp = await client.get("/api/tags")
-                resp.raise_for_status()
-                payload = resp.json()
-                models = [
-                    str(item["name"])
-                    for item in payload.get("models", [])
-                    if isinstance(item, dict) and item.get("name")
-                ]
-                status = "ok"
+            if shared_client is not None:
+                resp = await shared_client.get(f"{base}/api/tags", timeout=2.0)
+            else:
+                async with httpx.AsyncClient(base_url=base, timeout=2.0) as client:
+                    resp = await client.get("/api/tags")
+            resp.raise_for_status()
+            payload = resp.json()
+            models = [
+                str(item["name"])
+                for item in payload.get("models", [])
+                if isinstance(item, dict) and item.get("name")
+            ]
+            status = "ok"
         except (httpx.HTTPError, OSError, ValueError):
             status = "offline"
 
@@ -221,21 +317,37 @@ def create_app(
             "default_model": settings.local_model,
             "default_critic": "gemma3:4b" if "gemma3:4b" in models or not models else models[0],
             "calibrator_active": calibrator is not None,
+            "max_concurrent_requests": limiter.max_concurrent,
+            "max_queued_requests": limiter.max_queued,
+            "active_requests": limiter.active,
+            "queued_requests": limiter.queued,
         }
+
+    def _overload_error() -> HTTPException:
+        return HTTPException(
+            status_code=429,
+            detail=(
+                f"Hệ thống đang quá tải ({limiter.active} đang xử lý, "
+                f"{limiter.queued} đang chờ). Vui lòng thử lại sau."
+            ),
+        )
 
     @web_app.post("/api/ask", response_model=VerifiedResponse)
     async def ask(req: AskRequest) -> VerifiedResponse:
         prompt = req.prompt.strip()
         if not prompt:
             raise HTTPException(status_code=422, detail="Prompt must not be empty.")
+        if not limiter.try_reserve():
+            raise _overload_error()
         try:
-            return await _run_ask(
-                prompt=prompt,
-                req=req,
-                factory=factory,
-                sandbox_timeout=sandbox_timeout,
-                calibrator=calibrator,
-            )
+            async with limiter.acquire_reserved():
+                return await _run_ask(
+                    prompt=prompt,
+                    req=req,
+                    factory=factory,
+                    sandbox_timeout=sandbox_timeout,
+                    calibrator=calibrator,
+                )
         except (httpx.HTTPError, OSError) as exc:
             raise HTTPException(
                 status_code=503,
@@ -250,22 +362,47 @@ def create_app(
         prompt = req.prompt.strip()
         if not prompt:
             raise HTTPException(status_code=422, detail="Prompt must not be empty.")
+        if not limiter.try_reserve():
+            raise _overload_error()
 
         queue: asyncio.Queue[str | None] = asyncio.Queue()
+        reservation_claimed = False
 
         async def _emit_step(payload: dict[str, Any]) -> None:
             await queue.put(_format_sse("step", json.dumps(payload, ensure_ascii=False)))
 
         async def _worker() -> None:
+            nonlocal reservation_claimed
+            reservation_claimed = True
             try:
-                result = await _run_ask(
-                    prompt=prompt,
-                    req=req,
-                    factory=factory,
-                    sandbox_timeout=sandbox_timeout,
-                    calibrator=calibrator,
-                    on_event=_emit_step,
-                )
+                async with limiter.acquire_reserved(
+                    on_wait=lambda pos: _emit_step(
+                        {
+                            "node": "queue",
+                            "label": "Hàng đợi",
+                            "status": "running",
+                            "ms": None,
+                            "detail": f"Đang chờ slot xử lý (vị trí #{pos})...",
+                        }
+                    ),
+                    on_ready=lambda wait_ms: _emit_step(
+                        {
+                            "node": "queue",
+                            "label": "Hàng đợi",
+                            "status": "done",
+                            "ms": round(wait_ms, 1),
+                            "detail": "Đã nhận slot xử lý",
+                        }
+                    ),
+                ):
+                    result = await _run_ask(
+                        prompt=prompt,
+                        req=req,
+                        factory=factory,
+                        sandbox_timeout=sandbox_timeout,
+                        calibrator=calibrator,
+                        on_event=_emit_step,
+                    )
                 await queue.put(_format_sse("result", result.model_dump_json()))
             except asyncio.CancelledError:
                 raise
@@ -310,6 +447,8 @@ def create_app(
                     task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
+                if not reservation_claimed:
+                    limiter.cancel_reservation()
 
         return StreamingResponse(
             _event_stream(),
@@ -327,19 +466,22 @@ def create_app(
         prompt = req.prompt.strip()
         if not prompt:
             raise HTTPException(status_code=422, detail="Prompt must not be empty.")
+        if not limiter.try_reserve():
+            raise _overload_error()
         try:
-            baseline_agent = SingleAgentBaseline(factory(req.model))
-            consensus_agent = _build_consensus_agent(
-                factory=factory,
-                model=req.model,
-                critic_model=req.critic_model,
-                ver_mode=VerificationMode(req.verification_mode),
-                sandbox_timeout=sandbox_timeout,
-                calibrator=calibrator,
-            )
-            baseline_resp = await baseline_agent.run(prompt)
-            verified_resp = await consensus_agent.run(prompt)
-            return CompareResponse(baseline=baseline_resp, verified=verified_resp)
+            async with limiter.acquire_reserved():
+                baseline_agent = SingleAgentBaseline(factory(req.model))
+                consensus_agent = _build_consensus_agent(
+                    factory=factory,
+                    model=req.model,
+                    critic_model=req.critic_model,
+                    ver_mode=VerificationMode(req.verification_mode),
+                    sandbox_timeout=sandbox_timeout,
+                    calibrator=calibrator,
+                )
+                baseline_resp = await baseline_agent.run(prompt)
+                verified_resp = await consensus_agent.run(prompt)
+                return CompareResponse(baseline=baseline_resp, verified=verified_resp)
         except (httpx.HTTPError, OSError) as exc:
             raise HTTPException(
                 status_code=503,
