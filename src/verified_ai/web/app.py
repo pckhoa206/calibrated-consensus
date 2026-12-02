@@ -1,17 +1,22 @@
 """FastAPI application exposing verification, comparison, health, and feedback endpoints."""
 
+import asyncio
+import inspect
 import json
-from collections.abc import Callable
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from verified_ai.agents import MultiAgentConsensus, SingleAgentBaseline
+from verified_ai.agents.consensus import EventCallback
 from verified_ai.config import load_settings
 from verified_ai.eval.calibrator import LearnedCalibrator
 from verified_ai.llm import LLMClient, OllamaClient
@@ -19,6 +24,7 @@ from verified_ai.schemas import VerificationMode, VerifiedResponse
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 _DEFAULT_FEEDBACK_PATH = Path("data/results/feedback.jsonl")
+_HEARTBEAT_INTERVAL_SECONDS = 10.0
 
 ClientFactory = Callable[[str], LLMClient]
 
@@ -97,6 +103,62 @@ def _build_consensus_agent(
     )
 
 
+def _format_sse(event: str, data: str) -> str:
+    """Format a single Server-Sent Events frame."""
+    return f"event: {event}\ndata: {data}\n\n"
+
+
+async def _run_ask(
+    *,
+    prompt: str,
+    req: AskRequest,
+    factory: ClientFactory,
+    sandbox_timeout: float,
+    calibrator: LearnedCalibrator | None,
+    on_event: EventCallback | None = None,
+) -> VerifiedResponse:
+    if req.mode == "baseline":
+        if on_event is not None:
+            maybe = on_event(
+                {
+                    "node": "round1",
+                    "label": "Baseline",
+                    "status": "running",
+                    "ms": None,
+                    "detail": "Running single-agent baseline",
+                }
+            )
+            if inspect.isawaitable(maybe):
+                await maybe
+        t0 = time.perf_counter()
+        agent = SingleAgentBaseline(factory(req.model))
+        result = await agent.run(prompt)
+        if on_event is not None:
+            maybe = on_event(
+                {
+                    "node": "round1",
+                    "label": "Baseline",
+                    "status": "done",
+                    "ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                    "detail": f"{result.confidence.value} ({result.confidence_score:.2f})",
+                }
+            )
+            if inspect.isawaitable(maybe):
+                await maybe
+        return result
+
+    ver_mode = _select_auto_mode(prompt) if req.mode == "auto" else VerificationMode(req.mode)
+    consensus = _build_consensus_agent(
+        factory=factory,
+        model=req.model,
+        critic_model=req.critic_model,
+        ver_mode=ver_mode,
+        sandbox_timeout=sandbox_timeout,
+        calibrator=calibrator,
+    )
+    return await consensus.run(prompt, on_event=on_event)
+
+
 def create_app(
     *,
     client_factory: ClientFactory | None = None,
@@ -167,24 +229,13 @@ def create_app(
         if not prompt:
             raise HTTPException(status_code=422, detail="Prompt must not be empty.")
         try:
-            if req.mode == "baseline":
-                agent = SingleAgentBaseline(factory(req.model))
-                return await agent.run(prompt)
-
-            ver_mode = (
-                _select_auto_mode(prompt)
-                if req.mode == "auto"
-                else VerificationMode(req.mode)
-            )
-            consensus = _build_consensus_agent(
+            return await _run_ask(
+                prompt=prompt,
+                req=req,
                 factory=factory,
-                model=req.model,
-                critic_model=req.critic_model,
-                ver_mode=ver_mode,
                 sandbox_timeout=sandbox_timeout,
                 calibrator=calibrator,
             )
-            return await consensus.run(prompt)
         except (httpx.HTTPError, OSError) as exc:
             raise HTTPException(
                 status_code=503,
@@ -193,6 +244,83 @@ def create_app(
                     f"Hãy chạy `ollama serve` trước. ({exc})"
                 ),
             ) from exc
+
+    @web_app.post("/api/ask/stream")
+    async def ask_stream(req: AskRequest, request: Request) -> StreamingResponse:
+        prompt = req.prompt.strip()
+        if not prompt:
+            raise HTTPException(status_code=422, detail="Prompt must not be empty.")
+
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+        async def _emit_step(payload: dict[str, Any]) -> None:
+            await queue.put(_format_sse("step", json.dumps(payload, ensure_ascii=False)))
+
+        async def _worker() -> None:
+            try:
+                result = await _run_ask(
+                    prompt=prompt,
+                    req=req,
+                    factory=factory,
+                    sandbox_timeout=sandbox_timeout,
+                    calibrator=calibrator,
+                    on_event=_emit_step,
+                )
+                await queue.put(_format_sse("result", result.model_dump_json()))
+            except asyncio.CancelledError:
+                raise
+            except (httpx.HTTPError, OSError) as exc:
+                err_payload = {
+                    "detail": (
+                        f"Không kết nối được tới Ollama tại {settings.ollama_base_url}. "
+                        f"Hãy chạy `ollama serve` trước. ({exc})"
+                    ),
+                    "status_code": 503,
+                }
+                await queue.put(_format_sse("error", json.dumps(err_payload, ensure_ascii=False)))
+            except Exception as exc:  # noqa: BLE001
+                err_payload = {
+                    "detail": f"Lỗi máy chủ nội bộ: {exc}",
+                    "status_code": 500,
+                }
+                await queue.put(_format_sse("error", json.dumps(err_payload, ensure_ascii=False)))
+            finally:
+                queue.put_nowait(None)
+
+        async def _event_stream() -> AsyncIterator[str]:
+            task = asyncio.create_task(_worker())
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        chunk = await asyncio.wait_for(
+                            queue.get(), timeout=_HEARTBEAT_INTERVAL_SECONDS
+                        )
+                    except TimeoutError:
+                        if await request.is_disconnected():
+                            break
+                        yield ": keep-alive\n\n"
+                        continue
+                    if chunk is None:
+                        break
+                    yield chunk
+            finally:
+                if not task.done():
+                    task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+        return StreamingResponse(
+            _event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @web_app.post("/api/compare", response_model=CompareResponse)
     async def compare(req: CompareRequest) -> CompareResponse:

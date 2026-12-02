@@ -2,9 +2,11 @@
 
 import ast
 import asyncio
+import inspect
 import json
 import re
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from verified_ai.llm import LLMClient, Message
@@ -302,6 +304,33 @@ class CalibratorProtocol(Protocol):
         ...
 
 
+EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
+
+
+async def _emit_step(
+    on_event: EventCallback | None,
+    *,
+    node: str,
+    label: str,
+    status: str,
+    ms: float | None = None,
+    detail: str = "",
+) -> None:
+    """Invoke optional progress callback with a normalized SSE step payload."""
+    if on_event is None:
+        return
+    payload: dict[str, Any] = {
+        "node": node,
+        "label": label,
+        "status": status,
+        "ms": round(ms, 1) if ms is not None else None,
+        "detail": detail,
+    }
+    maybe_awaitable = on_event(payload)
+    if inspect.isawaitable(maybe_awaitable):
+        await maybe_awaitable
+
+
 class MultiAgentConsensus:
     """Multi-agent verifier supporting FAST, STANDARD, and DEEP (Conditional Debate) modes."""
 
@@ -324,10 +353,37 @@ class MultiAgentConsensus:
         self.temperature = temperature
         self.calibrator = calibrator
 
-    async def run(self, prompt: str) -> VerifiedResponse:
+    async def run(
+        self,
+        prompt: str,
+        on_event: EventCallback | None = None,
+    ) -> VerifiedResponse:
         """Execute API inspection, generation, sandbox check, critique/debate, and calibration."""
         start = time.perf_counter()
+        await _emit_step(
+            on_event,
+            node="api_inspector",
+            label="API Inspector",
+            status="running",
+            detail="Inspecting prompt symbols",
+        )
+        t_api = time.perf_counter()
         api_results = inspect_prompt_apis(prompt)
+        api_ms = (time.perf_counter() - t_api) * 1000.0
+        missing_count = sum(1 for r in api_results if not r.exists or r.param_exists is False)
+        api_detail = (
+            f"Checked {len(api_results)} symbol(s), {missing_count} missing"
+            if api_results
+            else "No Python API symbols detected"
+        )
+        await _emit_step(
+            on_event,
+            node="api_inspector",
+            label="API Inspector",
+            status="done",
+            ms=api_ms,
+            detail=api_detail,
+        )
         claims = [
             Claim(
                 text=r.detail,
@@ -341,13 +397,21 @@ class MultiAgentConsensus:
         is_coding = _is_coding_task(prompt, api_results)
         if self.mode == VerificationMode.DEEP:
             if is_coding:
-                response = await self._run_coding_debate(prompt, api_results, claims)
+                response = await self._run_coding_debate(
+                    prompt, api_results, claims, on_event=on_event
+                )
             else:
-                response = await self._run_qa_debate(prompt, api_results, claims)
+                response = await self._run_qa_debate(
+                    prompt, api_results, claims, on_event=on_event
+                )
         elif is_coding:
-            response = await self._run_coding_pipeline(prompt, api_results, claims)
+            response = await self._run_coding_pipeline(
+                prompt, api_results, claims, on_event=on_event
+            )
         else:
-            response = await self._run_qa_pipeline(prompt, api_results, claims)
+            response = await self._run_qa_pipeline(
+                prompt, api_results, claims, on_event=on_event
+            )
 
         response.total_latency_ms = (time.perf_counter() - start) * 1000.0
         return response
@@ -357,7 +421,17 @@ class MultiAgentConsensus:
         prompt: str,
         api_results: list[ApiCheckResult],
         claims: list[Claim],
+        *,
+        on_event: EventCallback | None = None,
     ) -> VerifiedResponse:
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Generator",
+            status="running",
+            detail="Generating code & self-tests",
+        )
+        t_gen = time.perf_counter()
         gen_resp = await self.generator_client.generate(
             [
                 Message(role="system", content=_CODING_GENERATOR_PROMPT),
@@ -370,13 +444,51 @@ class MultiAgentConsensus:
         usages: list[UsageMetrics] = [gen_resp.usage]
         code, self_tests = extract_code_and_tests(gen_resp.content)
         answer = gen_resp.content.strip()
+        gen_ms = (time.perf_counter() - t_gen) * 1000.0
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Generator",
+            status="done",
+            ms=gen_ms,
+            detail="Code & self-tests generated" if code else "No code block found",
+        )
 
         exec_result: ExecutionResult | None = None
         if code:
+            await _emit_step(
+                on_event,
+                node="sandbox",
+                label="Sandbox",
+                status="running",
+                detail="Running Python sandbox",
+            )
+            t_sb = time.perf_counter()
             exec_result = run_python_sandbox(
                 code,
                 self_tests or "",
                 timeout_seconds=self.sandbox_timeout,
+            )
+            sb_ms = (time.perf_counter() - t_sb) * 1000.0
+            await _emit_step(
+                on_event,
+                node="sandbox",
+                label="Sandbox",
+                status="done" if exec_result.passed else "failed",
+                ms=sb_ms,
+                detail=(
+                    "Self-tests passed"
+                    if exec_result.passed
+                    else f"Failed (exit={exec_result.exit_code})"
+                ),
+            )
+        else:
+            await _emit_step(
+                on_event,
+                node="sandbox",
+                label="Sandbox",
+                status="skipped",
+                detail="No Python code to execute",
             )
 
         agents_agree = True
@@ -384,6 +496,14 @@ class MultiAgentConsensus:
         untested_areas: list[str] = []
 
         if self.mode != VerificationMode.FAST:
+            await _emit_step(
+                on_event,
+                node="critic",
+                label="Critic",
+                status="running",
+                detail="Auditing code & sandbox result",
+            )
+            t_cr = time.perf_counter()
             critic_prompt = self._build_critic_prompt(
                 prompt=prompt,
                 api_evidence_text="",
@@ -429,8 +549,26 @@ class MultiAgentConsensus:
                     disagreements.append(
                         "Critic proposed revised code that failed sandbox; kept Generator code."
                     )
+            cr_ms = (time.perf_counter() - t_cr) * 1000.0
+            await _emit_step(
+                on_event,
+                node="critic",
+                label="Critic",
+                status="done",
+                ms=cr_ms,
+                detail="Agreed" if agents_agree else "Flagged issues",
+            )
+        else:
+            await _emit_step(
+                on_event,
+                node="critic",
+                label="Critic",
+                status="skipped",
+                detail="Skipped in FAST mode",
+            )
 
-        return self._finalize_response(
+        return await self._finalize_with_events(
+            on_event=on_event,
             answer=answer,
             code=code,
             self_tests=self_tests,
@@ -450,7 +588,17 @@ class MultiAgentConsensus:
         prompt: str,
         api_results: list[ApiCheckResult],
         claims: list[Claim],
+        *,
+        on_event: EventCallback | None = None,
     ) -> VerifiedResponse:
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Round 1 Debate",
+            status="running",
+            detail="Running Agent A & Agent B in parallel",
+        )
+        t_r1 = time.perf_counter()
         msgs = [
             Message(role="system", content=_CODING_GENERATOR_PROMPT),
             Message(role="user", content=prompt),
@@ -467,7 +615,24 @@ class MultiAgentConsensus:
 
         code_a, tests_a = extract_code_and_tests(gen_a_resp.content)
         code_b, tests_b = extract_code_and_tests(gen_b_resp.content)
+        r1_ms = (time.perf_counter() - t_r1) * 1000.0
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Round 1 Debate",
+            status="done",
+            ms=r1_ms,
+            detail="2 candidate solutions generated",
+        )
 
+        await _emit_step(
+            on_event,
+            node="sandbox",
+            label="Cross-Test Sandbox",
+            status="running",
+            detail="Cross-testing Agent A & B",
+        )
+        t_sb = time.perf_counter()
         a_own = (
             run_python_sandbox(code_a, tests_a or "", timeout_seconds=self.sandbox_timeout)
             if code_a
@@ -491,6 +656,21 @@ class MultiAgentConsensus:
 
         a_all_pass = bool(a_own and a_own.passed and (a_cross is None or a_cross.passed))
         b_all_pass = bool(b_own and b_own.passed and (b_cross is None or b_cross.passed))
+        sb_ms = (time.perf_counter() - t_sb) * 1000.0
+        if a_all_pass and b_all_pass:
+            sb_status, sb_detail = "done", "Both passed cross-tests"
+        elif a_all_pass or b_all_pass:
+            sb_status, sb_detail = "done", "One candidate passed cross-tests"
+        else:
+            sb_status, sb_detail = "failed", "Both candidates failed cross-tests"
+        await _emit_step(
+            on_event,
+            node="sandbox",
+            label="Cross-Test Sandbox",
+            status=sb_status,
+            ms=sb_ms,
+            detail=sb_detail,
+        )
 
         disagreements: list[str] = []
         untested_areas: list[str] = []
@@ -501,6 +681,13 @@ class MultiAgentConsensus:
             final_exec = b_cross or b_own
             final_answer = gen_b_resp.content.strip()
             agents_agree = True
+            await _emit_step(
+                on_event,
+                node="referee",
+                label="Referee",
+                status="skipped",
+                detail="Consensus reached without Round 3",
+            )
         elif a_all_pass != b_all_pass:
             if b_all_pass:
                 final_code = code_b
@@ -521,7 +708,22 @@ class MultiAgentConsensus:
                 )
                 both_suites = bool(a_own and a_own.passed and a_cross and a_cross.passed)
             agents_agree = both_suites
+            await _emit_step(
+                on_event,
+                node="referee",
+                label="Referee",
+                status="skipped",
+                detail="Consensus reached without Round 3",
+            )
         else:
+            await _emit_step(
+                on_event,
+                node="referee",
+                label="Referee",
+                status="running",
+                detail="Resolving cross-test conflict",
+            )
+            t_ref = time.perf_counter()
             referee_prompt = self._build_coding_debate_prompt(
                 prompt=prompt,
                 code_a=code_a,
@@ -608,8 +810,22 @@ class MultiAgentConsensus:
                     final_tests = combined_tests
                     final_exec = cand_exec
                     final_answer = ref_resp.content.strip()
+            ref_ms = (time.perf_counter() - t_ref) * 1000.0
+            await _emit_step(
+                on_event,
+                node="referee",
+                label="Referee",
+                status="done",
+                ms=ref_ms,
+                detail=(
+                    "Referee passed sandbox"
+                    if final_exec and final_exec.passed
+                    else "Referee synthesis complete"
+                ),
+            )
 
-        return self._finalize_response(
+        return await self._finalize_with_events(
+            on_event=on_event,
             answer=final_answer,
             code=final_code,
             self_tests=final_tests,
@@ -629,7 +845,17 @@ class MultiAgentConsensus:
         prompt: str,
         api_results: list[ApiCheckResult],
         claims: list[Claim],
+        *,
+        on_event: EventCallback | None = None,
     ) -> VerifiedResponse:
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Generator",
+            status="running",
+            detail="Generating grounded answer",
+        )
+        t_gen = time.perf_counter()
         api_evidence_text = format_api_evidence(api_results)
         gen_user_content = prompt if not api_evidence_text else f"{prompt}\n\n{api_evidence_text}"
         gen_resp = await self.generator_client.generate(
@@ -646,6 +872,23 @@ class MultiAgentConsensus:
         answer, code, abstained, gen_conf, untested_areas = _parse_qa_payload(gen_resp.content)
         missing_apis = [r for r in api_results if not r.exists or r.param_exists is False]
         used_fake_api = self._check_fake_api_usage(code, missing_apis)
+        gen_ms = (time.perf_counter() - t_gen) * 1000.0
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Generator",
+            status="done",
+            ms=gen_ms,
+            detail="Abstained" if abstained else "Answer generated",
+        )
+        await _emit_step(
+            on_event,
+            node="sandbox",
+            label="Sandbox",
+            status="skipped",
+            detail="Q&A mode (no sandbox execution)",
+        )
+
         agents_agree = True
         disagreements: list[str] = []
         raw_confidences = [gen_conf]
@@ -654,6 +897,14 @@ class MultiAgentConsensus:
         # a missing API/param and Generator cleanly abstained without hallucinating code.
         skip_redundant_critic = bool(missing_apis and abstained and not used_fake_api)
         if self.mode != VerificationMode.FAST and not skip_redundant_critic:
+            await _emit_step(
+                on_event,
+                node="critic",
+                label="Critic",
+                status="running",
+                detail="Verifying answer against API facts",
+            )
+            t_cr = time.perf_counter()
             critic_prompt = self._build_critic_prompt(
                 prompt=prompt,
                 api_evidence_text=api_evidence_text,
@@ -694,6 +945,27 @@ class MultiAgentConsensus:
                 ):
                     answer = revised_answer
                 abstained = critic_abstained
+            cr_ms = (time.perf_counter() - t_cr) * 1000.0
+            await _emit_step(
+                on_event,
+                node="critic",
+                label="Critic",
+                status="done",
+                ms=cr_ms,
+                detail="Agreed" if agents_agree else "Disagreed",
+            )
+        else:
+            await _emit_step(
+                on_event,
+                node="critic",
+                label="Critic",
+                status="skipped",
+                detail=(
+                    "Skipped in FAST mode"
+                    if self.mode == VerificationMode.FAST
+                    else "Skipped (abstained on missing API)"
+                ),
+            )
 
         if missing_apis and not used_fake_api:
             abstained = True
@@ -701,7 +973,8 @@ class MultiAgentConsensus:
                 facts = "; ".join(r.detail for r in missing_apis)
                 answer = f"{answer}\n\n[Runtime inspection] {facts}"
 
-        return self._finalize_response(
+        return await self._finalize_with_events(
+            on_event=on_event,
             answer=answer,
             code=code,
             self_tests=None,
@@ -721,7 +994,17 @@ class MultiAgentConsensus:
         prompt: str,
         api_results: list[ApiCheckResult],
         claims: list[Claim],
+        *,
+        on_event: EventCallback | None = None,
     ) -> VerifiedResponse:
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Round 1 Debate",
+            status="running",
+            detail="Running Agent A & Agent B in parallel",
+        )
+        t_r1 = time.perf_counter()
         api_evidence_text = format_api_evidence(api_results)
         user_content = prompt if not api_evidence_text else f"{prompt}\n\n{api_evidence_text}"
         msgs = [
@@ -755,6 +1038,22 @@ class MultiAgentConsensus:
             used_fake_b=used_fake_b,
             api_results=api_results,
         )
+        r1_ms = (time.perf_counter() - t_r1) * 1000.0
+        await _emit_step(
+            on_event,
+            node="round1",
+            label="Round 1 Debate",
+            status="done",
+            ms=r1_ms,
+            detail="Agents agreed" if agree else "Agents disagreed",
+        )
+        await _emit_step(
+            on_event,
+            node="sandbox",
+            label="Sandbox",
+            status="skipped",
+            detail="Q&A mode (no sandbox execution)",
+        )
 
         untested_areas = _merge_unique(unt_a, unt_b)
         raw_confidences = [conf_a, conf_b]
@@ -765,7 +1064,22 @@ class MultiAgentConsensus:
             code = code_b if (ans_b and not used_fake_b) else code_a
             abstained = abs_a and abs_b
             agents_agree = True
+            await _emit_step(
+                on_event,
+                node="referee",
+                label="Referee",
+                status="skipped",
+                detail="Round 1 consensus reached",
+            )
         else:
+            await _emit_step(
+                on_event,
+                node="referee",
+                label="Referee",
+                status="running",
+                detail="Resolving Round 1 disagreement",
+            )
+            t_ref = time.perf_counter()
             referee_prompt = self._build_qa_debate_prompt(
                 prompt=prompt,
                 api_evidence_text=api_evidence_text,
@@ -810,6 +1124,15 @@ class MultiAgentConsensus:
             if not disagreements:
                 disagreements = ["Agent A and Agent B disagreed in Round 1 independent answers."]
             agents_agree = bool(api_results and resolved)
+            ref_ms = (time.perf_counter() - t_ref) * 1000.0
+            await _emit_step(
+                on_event,
+                node="referee",
+                label="Referee",
+                status="done",
+                ms=ref_ms,
+                detail="Resolved" if resolved else "Conflict preserved",
+            )
 
         used_fake_final = self._check_fake_api_usage(code, missing_apis)
         if missing_apis and not used_fake_final:
@@ -818,7 +1141,8 @@ class MultiAgentConsensus:
                 facts = "; ".join(r.detail for r in missing_apis)
                 answer = f"{answer}\n\n[Runtime inspection] {facts}"
 
-        return self._finalize_response(
+        return await self._finalize_with_events(
+            on_event=on_event,
             answer=answer,
             code=code,
             self_tests=None,
@@ -832,6 +1156,32 @@ class MultiAgentConsensus:
             raw_confidences=raw_confidences,
             usages=usages,
         )
+
+    async def _finalize_with_events(
+        self,
+        *,
+        on_event: EventCallback | None,
+        **kwargs: Any,
+    ) -> VerifiedResponse:
+        await _emit_step(
+            on_event,
+            node="calibrate",
+            label="Calibrate",
+            status="running",
+            detail="Calibrating confidence",
+        )
+        t_cal = time.perf_counter()
+        response = self._finalize_response(**kwargs)
+        cal_ms = (time.perf_counter() - t_cal) * 1000.0
+        await _emit_step(
+            on_event,
+            node="calibrate",
+            label="Calibrate",
+            status="done",
+            ms=cal_ms,
+            detail=f"{response.confidence.value} ({response.confidence_score:.2f})",
+        )
+        return response
 
     def _finalize_response(
         self,

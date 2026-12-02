@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: uv sync --python ${{ matrix.python-version }}
+
+      - name: Lint with ruff
+        run: uv run ruff check src tests scripts
+
+      - name: Run pytest
+        run: uv run pytest -q
+
+      - name: Check Web Studio inline JavaScript
+        run: |
+          uv run python -c "import pathlib, re, subprocess; html = pathlib.Path('src/verified_ai/web/static/index.html').read_text(encoding='utf-8'); scripts = re.findall(r'<script>(.*?)</script>', html, re.S); assert scripts, 'No <script> blocks found'; [subprocess.run(['node', '--check', '-'], input=s, text=True, check=True) for s in scripts]; print(f'Checked {len(scripts)} script block(s)')"
+
+      - name: Validate Kaggle notebook JSON
+        run: |
+          uv run python -c "import json, pathlib; [json.loads(pathlib.Path(p).read_text(encoding='utf-8')) for p in ('notebooks/kaggle_demo.ipynb', 'notebooks/kaggle_train_calibrator.ipynb')]; print('Notebooks JSON OK')"

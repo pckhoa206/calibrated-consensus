@@ -1064,6 +1064,51 @@
       font-weight: 600;
     }
 
+    .loading-head-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .loading-timer {
+      font-size: 0.76rem;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .btn-stop {
+      padding: 4px 10px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border-radius: 999px;
+      color: var(--bad-fg);
+      background: var(--bad-bg);
+      border: 1px solid var(--bad-bd);
+    }
+
+    .btn-stop:hover:not(:disabled) {
+      filter: brightness(0.96);
+      background: var(--bad-bg);
+      border-color: var(--bad-fg);
+    }
+
+    .loading-detail {
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .cancelled-box {
+      flex: 1;
+      padding: 10px 13px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.84rem;
+    }
+
     .thinking-left {
       display: flex;
       align-items: center;
@@ -1116,6 +1161,20 @@
       color: var(--ok-fg);
       background: var(--ok-bg);
       border-color: var(--ok-bd);
+    }
+
+    .step-chip.skipped {
+      color: var(--muted);
+      background: var(--surface-2);
+      border-style: dashed;
+      opacity: 0.78;
+    }
+
+    .step-chip.failed {
+      color: var(--bad-fg);
+      background: var(--bad-bg);
+      border-color: var(--bad-bd);
+      font-weight: 600;
     }
 
     /* Floating Pill Composer */
@@ -1897,7 +1956,12 @@
       return data;
     }
 
-    function createLoadingWidget(labelText, isMultiAgent) {
+    function formatStepDuration(ms) {
+      if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+      return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+    }
+
+    function createLoadingWidget(labelText, isMultiAgent, onStop) {
       const row = el("div", "assistant-row");
       const avatar = el("div", "assistant-avatar", "AI");
       const card = el("div", "loading-card");
@@ -1905,40 +1969,214 @@
       const head = el("div", "loading-head");
       const left = el("div", "thinking-left");
       left.append(el("span", "thinking-spinner"), el("span", "", labelText));
-      const timerEl = el("span", "telemetry-row", "0.0s");
-      head.append(left, timerEl);
 
-      const stepLabels = isMultiAgent
-        ? ["1. API Inspector", "2. Agent A & B độc lập", "3. Sandbox & Hiệu chuẩn"]
-        : ["1. Chuẩn bị prompt", "2. Model xử lý"];
+      const headRight = el("div", "loading-head-right");
+      const timerEl = el("span", "loading-timer", "0.0s");
+      const stopBtn = el("button", "btn btn-stop", "Dừng");
+      stopBtn.type = "button";
+      stopBtn.setAttribute("aria-label", "Dừng kiểm chứng");
+      if (typeof onStop === "function") {
+        stopBtn.addEventListener("click", () => {
+          stopBtn.disabled = true;
+          stopBtn.textContent = "Đang dừng...";
+          onStop();
+        });
+      } else {
+        stopBtn.hidden = true;
+      }
+      headRight.append(timerEl, stopBtn);
+      head.append(left, headRight);
+
       const stepsWrap = el("div", "thinking-steps");
-      const chips = stepLabels.map((txt, idx) =>
-        el("span", idx === 0 ? "step-chip active" : "step-chip", txt)
+      const waitingChip = el(
+        "span",
+        "step-chip active",
+        isMultiAgent ? "Đang kết nối pipeline..." : "Đang gửi yêu cầu..."
       );
-      for (const ch of chips) stepsWrap.appendChild(ch);
+      stepsWrap.appendChild(waitingChip);
 
-      card.append(head, stepsWrap);
+      const detailEl = el("div", "loading-detail");
+      detailEl.hidden = true;
+
+      card.append(head, stepsWrap, detailEl);
       row.append(avatar, card);
 
+      const stepChips = new Map();
       const start = performance.now();
       const timerId = setInterval(() => {
         const elapsed = (performance.now() - start) / 1000;
         timerEl.textContent = `${elapsed.toFixed(1)}s`;
-        const stage = elapsed < 1.2 ? 0 : elapsed < 4.0 ? 1 : chips.length - 1;
-        chips.forEach((chip, idx) => {
-          chip.classList.toggle("done", idx < stage);
-          chip.classList.toggle("active", idx === stage);
-        });
       }, 100);
+
+      function updateStep(step) {
+        if (!step || !step.node) return;
+        if (waitingChip.isConnected) {
+          waitingChip.remove();
+        }
+        let chip = stepChips.get(step.node);
+        if (!chip) {
+          chip = el("span", "step-chip");
+          chip.dataset.node = String(step.node);
+          stepChips.set(step.node, chip);
+          stepsWrap.appendChild(chip);
+        }
+
+        const status = String(step.status || "running");
+        const statusClass =
+          status === "running"
+            ? "active"
+            : status === "done"
+            ? "done"
+            : status === "skipped"
+            ? "skipped"
+            : status === "failed"
+            ? "failed"
+            : "";
+        chip.className = statusClass ? `step-chip ${statusClass}` : "step-chip";
+
+        const label = String(step.label || step.node);
+        const prefix =
+          status === "done"
+            ? "✓ "
+            : status === "failed"
+            ? "✕ "
+            : status === "skipped"
+            ? "– "
+            : "";
+        const duration = formatStepDuration(step.ms);
+        const msSuffix = duration ? ` (${duration})` : "";
+        chip.textContent = `${prefix}${label}${msSuffix}`;
+
+        if (step.detail) {
+          const detailText = String(step.detail);
+          chip.title = detailText;
+          detailEl.textContent = detailText;
+          detailEl.hidden = false;
+        }
+      }
 
       return {
         row,
         card,
-        stop: () => clearInterval(timerId),
+        updateStep,
+        stop: () => {
+          clearInterval(timerId);
+          stopBtn.disabled = true;
+        },
       };
     }
 
+    async function consumeAskStream(payload, abortController, onStep) {
+      const res = await fetch("/api/ask/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: abortController.signal,
+      });
+
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (!res.ok || !contentType.includes("text/event-stream") || !res.body) {
+        return await parseJsonResponse(res);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalResult = null;
+      let streamCompleted = false;
+
+      function processFrame(rawFrame) {
+        const lines = rawFrame.split("\n");
+        let eventType = "message";
+        const dataLines = [];
+
+        for (const line of lines) {
+          if (!line || line.startsWith(":")) continue;
+          if (line.startsWith("event:")) {
+            eventType = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            let val = line.slice(5);
+            if (val.startsWith(" ")) val = val.slice(1);
+            dataLines.push(val);
+          }
+        }
+
+        if (dataLines.length === 0) return;
+        const dataStr = dataLines.join("\n");
+
+        if (eventType === "step") {
+          try {
+            const step = JSON.parse(dataStr);
+            if (typeof onStep === "function") onStep(step);
+          } catch {}
+          return;
+        }
+
+        if (eventType === "result") {
+          finalResult = JSON.parse(dataStr);
+          return;
+        }
+
+        if (eventType === "error") {
+          let errData = null;
+          try {
+            errData = JSON.parse(dataStr);
+          } catch {
+            throw new Error(dataStr || "Lỗi máy chủ khi xử lý SSE");
+          }
+          const statusCode =
+            errData && errData.status_code ? ` (HTTP ${errData.status_code})` : "";
+          throw new Error((errData && errData.detail) || `Lỗi máy chủ${statusCode}`);
+        }
+      }
+
+      function drainBuffer(flush = false) {
+        buffer = buffer.replace(/\r\n/g, "\n");
+        let boundaryIdx;
+        while ((boundaryIdx = buffer.indexOf("\n\n")) !== -1) {
+          const rawFrame = buffer.slice(0, boundaryIdx);
+          buffer = buffer.slice(boundaryIdx + 2);
+          if (rawFrame.trim()) processFrame(rawFrame);
+        }
+        if (flush && buffer.trim()) {
+          const tail = buffer;
+          buffer = "";
+          processFrame(tail);
+        }
+      }
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            streamCompleted = true;
+            buffer += decoder.decode();
+            drainBuffer(true);
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          drainBuffer(false);
+        }
+      } finally {
+        if (!streamCompleted) {
+          try {
+            await reader.cancel();
+          } catch {}
+        }
+        try {
+          reader.releaseLock();
+        } catch {}
+      }
+
+      if (!finalResult) {
+        throw new Error("Luồng SSE kết thúc trước khi nhận được kết quả.");
+      }
+      return finalResult;
+    }
+
     // ---- Interactions ----
+    let activeAbortController = null;
+
     document.querySelectorAll(".sample-card").forEach((btn) => {
       btn.addEventListener("click", () => {
         inputEl.value = btn.getAttribute("data-prompt") || "";
@@ -1968,6 +2206,10 @@
     });
 
     function resetConversation() {
+      if (activeAbortController) {
+        activeAbortController.abort();
+        activeAbortController = null;
+      }
       runViewTransition(() => {
         historyLog.length = 0;
         feedEl.replaceChildren(emptyEl);
@@ -1988,8 +2230,12 @@
 
     formEl.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (sendBtn.disabled) return;
       const prompt = inputEl.value.trim();
       if (!prompt) return;
+
+      const abortController = new AbortController();
+      activeAbortController = abortController;
 
       emptyEl.style.display = "none";
       const turn = el("div", "turn");
@@ -2004,7 +2250,9 @@
       const loadingLabel = isCompare
         ? `Đang so sánh Baseline (${modelA}) và Consensus (${modelA} + ${modelB})`
         : `Đang kiểm chứng (${(MODE_LABELS[mode] || mode).toUpperCase()})`;
-      const loader = createLoadingWidget(loadingLabel, isMultiAgent);
+      const loader = createLoadingWidget(loadingLabel, isMultiAgent, () =>
+        abortController.abort()
+      );
       turn.appendChild(loader.row);
       feedEl.appendChild(turn);
       scrollToBottom();
@@ -2018,6 +2266,7 @@
           const res = await fetch("/api/compare", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: abortController.signal,
             body: JSON.stringify({
               prompt,
               model: modelA,
@@ -2046,17 +2295,16 @@
           turn.appendChild(outRow);
           historyLog.push({ prompt, compare: data });
         } else {
-          const res = await fetch("/api/ask", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
+          const data = await consumeAskStream(
+            {
               prompt,
               mode,
               model: modelA,
               critic_model: modelB,
-            }),
-          });
-          const data = await parseJsonResponse(res);
+            },
+            abortController,
+            (step) => loader.updateStep(step)
+          );
           loader.stop();
           await removeWithExitAnimation(loader.row);
 
@@ -2074,9 +2322,18 @@
         }
       } catch (err) {
         loader.stop();
-        loader.card.className = "disagreement-box";
-        loader.card.textContent = `Lỗi: ${err.message}`;
+        if (!turn.isConnected) return;
+        if (err && err.name === "AbortError") {
+          loader.card.className = "cancelled-box";
+          loader.card.textContent = "Đã dừng kiểm chứng theo yêu cầu.";
+        } else {
+          loader.card.className = "disagreement-box";
+          loader.card.textContent = `Lỗi: ${err.message}`;
+        }
       } finally {
+        if (activeAbortController === abortController) {
+          activeAbortController = null;
+        }
         sendBtn.disabled = false;
         scrollToBottom();
       }

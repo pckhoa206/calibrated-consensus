@@ -1,8 +1,12 @@
 """Offline API tests for the FastAPI Calibrated Consensus Web Studio."""
 
+import asyncio
+import importlib
 import json
 from pathlib import Path
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from verified_ai.llm import LLMResponse, Message
@@ -167,6 +171,29 @@ def test_unhandled_exception_returns_json_500(tmp_path: Path) -> None:
     assert "Simulated crash" in data["detail"]
 
 
+def _parse_sse_frames(body: str) -> tuple[list[tuple[str, dict[str, object]]], list[str]]:
+    """Parse raw SSE body into `(event_name, json_data)` tuples and comment lines."""
+    events: list[tuple[str, dict[str, object]]] = []
+    comments: list[str] = []
+    for raw_frame in body.split("\n\n"):
+        frame = raw_frame.strip()
+        if not frame:
+            continue
+        if frame.startswith(":"):
+            comments.append(frame)
+            continue
+        event_name = "message"
+        data_lines: list[str] = []
+        for line in frame.splitlines():
+            if line.startswith("event:"):
+                event_name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line.split(":", 1)[1].strip())
+        if data_lines:
+            events.append((event_name, json.loads("\n".join(data_lines))))
+    return events, comments
+
+
 def test_ask_endpoint_auto_mode(tmp_path: Path) -> None:
     """POST /api/ask with mode='auto' should route cleanly to FAST or DEEP."""
     app = create_app(
@@ -180,3 +207,177 @@ def test_ask_endpoint_auto_mode(tmp_path: Path) -> None:
     )
     assert resp.status_code == 200
     assert "confidence" in resp.json()
+
+
+def test_ask_stream_emits_headers_steps_and_result(tmp_path: Path) -> None:
+    """POST /api/ask/stream should stream SSE headers, real step milestones, and final result."""
+    app = create_app(
+        client_factory=_MockWebLLMClient,
+        feedback_path=tmp_path / "feedback.jsonl",
+    )
+    client = TestClient(app)
+
+    with client.stream(
+        "POST",
+        "/api/ask/stream",
+        json={
+            "prompt": "Write a Python function `add(a, b)`",
+            "mode": "deep",
+            "model": "qwen2.5:3b",
+            "critic_model": "gemma3:4b",
+        },
+    ) as resp:
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].lower() == "text/event-stream; charset=utf-8"
+        assert resp.headers["cache-control"] == "no-cache"
+        assert resp.headers["connection"] == "keep-alive"
+        assert resp.headers["x-accel-buffering"] == "no"
+        raw_body = "".join(resp.iter_text())
+
+    events, _ = _parse_sse_frames(raw_body)
+    step_events = [payload for name, payload in events if name == "step"]
+    result_events = [payload for name, payload in events if name == "result"]
+
+    assert len(step_events) >= 4
+    assert all(
+        {"node", "label", "status", "ms", "detail"} <= set(step.keys())
+        for step in step_events
+    )
+    assert all(
+        step["status"] in {"running", "done", "skipped", "failed"} for step in step_events
+    )
+    nodes = {str(step["node"]) for step in step_events}
+    assert {"api_inspector", "round1", "sandbox", "referee", "calibrate"} <= nodes
+    done_steps = [step for step in step_events if step["status"] == "done"]
+    assert done_steps and all(isinstance(step["ms"], (int, float)) for step in done_steps)
+
+    assert len(result_events) == 1
+    result = result_events[0]
+    assert result["confidence"] == "verified"
+    assert result["confidence_score"] == 0.85
+    assert result["execution_result"]["passed"] is True  # type: ignore[index]
+
+
+@pytest.mark.parametrize("mode", ["baseline", "auto", "fast", "standard", "deep"])
+def test_ask_stream_supports_all_modes(tmp_path: Path, mode: str) -> None:
+    """POST /api/ask/stream should support baseline, auto, fast, standard, and deep modes."""
+    app = create_app(
+        client_factory=_MockWebLLMClient,
+        feedback_path=tmp_path / "feedback.jsonl",
+    )
+    client = TestClient(app)
+
+    with client.stream(
+        "POST",
+        "/api/ask/stream",
+        json={"prompt": "Explain json.dumps", "mode": mode, "model": "qwen2.5:3b"},
+    ) as resp:
+        assert resp.status_code == 200
+        raw_body = "".join(resp.iter_text())
+
+    events, _ = _parse_sse_frames(raw_body)
+    assert any(name == "step" for name, _ in events)
+    result_events = [payload for name, payload in events if name == "result"]
+    assert len(result_events) == 1
+    assert "confidence" in result_events[0]
+
+
+def test_ask_stream_emits_error_events(tmp_path: Path) -> None:
+    """POST /api/ask/stream should emit SSE error frames for 503 network and 500 crashes."""
+
+    class _NetworkFailingClient:
+        def __init__(self, model_name: str) -> None:
+            self.model_name = model_name
+
+        async def generate(
+            self,
+            messages: list[Message],
+            *,
+            temperature: float = 0.0,
+            json_mode: bool = False,
+            max_tokens: int | None = None,
+        ) -> LLMResponse:
+            raise httpx.ConnectError("Ollama offline")
+
+    app_503 = create_app(
+        client_factory=_NetworkFailingClient,
+        feedback_path=tmp_path / "feedback.jsonl",
+    )
+    client_503 = TestClient(app_503)
+    with client_503.stream(
+        "POST",
+        "/api/ask/stream",
+        json={"prompt": "Hello", "mode": "standard", "model": "qwen2.5:3b"},
+    ) as resp:
+        assert resp.status_code == 200
+        body_503 = "".join(resp.iter_text())
+
+    events_503, _ = _parse_sse_frames(body_503)
+    err_503 = [payload for name, payload in events_503 if name == "error"]
+    assert len(err_503) == 1
+    assert err_503[0]["status_code"] == 503
+    assert "Ollama" in str(err_503[0]["detail"])
+
+    def _crashing_factory(model_name: str) -> _MockWebLLMClient:
+        raise RuntimeError(f"Simulated stream crash for {model_name}")
+
+    app_500 = create_app(
+        client_factory=_crashing_factory,
+        feedback_path=tmp_path / "feedback.jsonl",
+    )
+    client_500 = TestClient(app_500)
+    with client_500.stream(
+        "POST",
+        "/api/ask/stream",
+        json={"prompt": "Hello", "mode": "baseline", "model": "qwen2.5:3b"},
+    ) as resp:
+        assert resp.status_code == 200
+        body_500 = "".join(resp.iter_text())
+
+    events_500, _ = _parse_sse_frames(body_500)
+    err_500 = [payload for name, payload in events_500 if name == "error"]
+    assert len(err_500) == 1
+    assert err_500[0]["status_code"] == 500
+    assert "Simulated stream crash" in str(err_500[0]["detail"])
+
+
+def test_ask_stream_emits_keepalive_heartbeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POST /api/ask/stream should emit `: keep-alive` comments while idle."""
+    web_app_module = importlib.import_module("verified_ai.web.app")
+    monkeypatch.setattr(web_app_module, "_HEARTBEAT_INTERVAL_SECONDS", 0.02)
+
+    class _SlowClient(_MockWebLLMClient):
+        async def generate(
+            self,
+            messages: list[Message],
+            *,
+            temperature: float = 0.0,
+            json_mode: bool = False,
+            max_tokens: int | None = None,
+        ) -> LLMResponse:
+            await asyncio.sleep(0.06)
+            return await super().generate(
+                messages,
+                temperature=temperature,
+                json_mode=json_mode,
+                max_tokens=max_tokens,
+            )
+
+    app = create_app(
+        client_factory=_SlowClient,
+        feedback_path=tmp_path / "feedback.jsonl",
+    )
+    client = TestClient(app)
+    with client.stream(
+        "POST",
+        "/api/ask/stream",
+        json={"prompt": "json.dumps?", "mode": "fast", "model": "qwen2.5:3b"},
+    ) as resp:
+        assert resp.status_code == 200
+        raw_body = "".join(resp.iter_text())
+
+    events, comments = _parse_sse_frames(raw_body)
+    assert ": keep-alive" in comments
+    assert any(name == "result" for name, _ in events)

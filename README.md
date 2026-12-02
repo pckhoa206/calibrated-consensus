@@ -96,18 +96,20 @@ ollama pull gemma3:4b
 ```bash
 uv run python -m verified_ai.web
 ```
-Mở trình duyệt tại **http://127.0.0.1:8000** để thử chế độ `Deep Debate`, `Standard`, `Fast`, và bật nút **So sánh Baseline vs. Consensus**.
+Mở trình duyệt tại **http://127.0.0.1:8000** để thử chế độ `Deep Debate`, `Standard`, `Fast`, theo dõi tiến trình kiểm chứng thời gian thực qua SSE (`POST /api/ask/stream`, hỗ trợ hủy yêu cầu đang chạy), và bật nút **So sánh Baseline vs. Consensus**.
 
 ### 3. Chạy Benchmark CLI & Kiểm thử tự động
 ```bash
 # Unit & API tests + Lint
 uv run pytest
-uv run ruff check src tests
+uv run ruff check src tests scripts
 
 # Chạy benchmark Baseline vs. Deep Conditional Debate
 uv run python -m verified_ai.eval.runner --mode baseline --model qwen2.5:3b
 uv run python -m verified_ai.eval.runner --mode consensus --verification-mode deep --model qwen2.5:3b --critic-model gemma3:4b
 ```
+
+GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) tự động chạy trên Python `3.12` và `3.14` khi `push` hoặc `pull_request` vào `main` (`ruff`, `pytest`, kiểm tra cú pháp JS trong Web Studio bằng `node --check`, và kiểm tra JSON các notebook).
 
 ### 4. Chạy trên Kaggle GPU (Miễn phí, không tốn RAM máy cá nhân)
 1. Mở Kaggle → **Create → New Notebook → File → Import Notebook** từ GitHub repo `pckhoa206/calibrated-consensus`, chọn [notebooks/kaggle_demo.ipynb](notebooks/kaggle_demo.ipynb).
