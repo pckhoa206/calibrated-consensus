@@ -59,7 +59,15 @@ _CUSTOM_CSS = """
   --cc-accent-soft: rgba(79, 70, 229, 0.1);
 }
 
-.dark,
+.dark {
+  --cc-border: rgba(161, 161, 170, 0.2);
+  --cc-surface: rgba(24, 24, 27, 0.72);
+  --cc-surface-subtle: rgba(39, 39, 42, 0.7);
+  --cc-text-muted: #a1a1aa;
+  --cc-accent: #818cf8;
+  --cc-accent-soft: rgba(129, 140, 248, 0.14);
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --cc-border: rgba(161, 161, 170, 0.2);
@@ -267,13 +275,6 @@ def _build_theme() -> gr.themes.Base:
         neutral_hue=gr.themes.colors.zinc,
         font=[gr.themes.GoogleFont("Inter"), "system-ui", "sans-serif"],
         font_mono=[gr.themes.GoogleFont("JetBrains Mono"), "ui-monospace", "monospace"],
-    ).set(
-        block_border_width="1px",
-        block_shadow="none",
-        button_shadow="none",
-        button_primary_background_fill="*primary_600",
-        button_primary_background_fill_hover="*primary_700",
-        button_primary_text_color="white",
     )
 
 
