@@ -1,0 +1,215 @@
+"""Offline unit tests for verified_ai.gradio_service."""
+
+import asyncio
+import json
+from typing import Any
+
+import httpx
+
+from verified_ai.gradio_service import run_compare_pair, stream_verified_run
+from verified_ai.llm import LLMResponse, Message
+from verified_ai.schemas import UsageMetrics
+
+
+class _FakeHFTok:
+    pad_token_id = 0
+    eos_token_id = 2
+
+    def __init__(self) -> None:
+        self.last_prompt = ""
+
+    def apply_chat_template(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        tokenize: bool = False,
+        add_generation_prompt: bool = True,
+    ) -> str:
+        del tokenize, add_generation_prompt
+        return "\n".join(m["content"] for m in messages)
+
+    def __call__(self, prompt: str, *, return_tensors: str = "pt") -> dict[str, Any]:
+        del return_tensors
+        self.last_prompt = prompt
+        return {"input_ids": [[1, 2]]}
+
+    def decode(self, _ids: list[int], *, skip_special_tokens: bool = True) -> str:
+        del skip_special_tokens
+        if "Critic" in self.last_prompt:
+            return "Agrees: yes\nLooks clean."
+        return (
+            "```python\n"
+            "def add(a: int, b: int) -> int:\n"
+            "    return a + b\n"
+            "```\n\n"
+            "```tests\n"
+            "assert add(2, 3) == 5\n"
+            "```"
+        )
+
+
+class _FakeHFModel:
+    def generate(self, **kwargs: Any) -> list[list[int]]:
+        return [list(kwargs["input_ids"][0]) + [7, 8, 9]]
+
+
+class _FakeCloudClient:
+    def __init__(self, model_name: str) -> None:
+        self.model_name = model_name
+
+    async def generate(
+        self,
+        messages: list[Message],
+        *,
+        temperature: float = 0.0,
+        json_mode: bool = False,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        del temperature, max_tokens
+        if json_mode:
+            content = json.dumps(
+                {
+                    "answer": f"[{self.model_name}] OK",
+                    "code": "def mul(a: int, b: int) -> int:\n    return a * b",
+                    "abstained": False,
+                    "confidence_score": 0.9,
+                    "untested_areas": [],
+                }
+            )
+        else:
+            content = (
+                "```python\n"
+                "def mul(a: int, b: int) -> int:\n"
+                "    return a * b\n"
+                "```\n\n"
+                "```tests\n"
+                "assert mul(2, 4) == 8\n"
+                "```"
+            )
+        return LLMResponse(
+            content=content,
+            usage=UsageMetrics(model=self.model_name, prompt_tokens=10, completion_tokens=10),
+        )
+
+
+def test_stream_verified_run_hf_local_yields_steps_and_verified_code() -> None:
+    """stream_verified_run should yield live step progress and pass sandbox in hf_local mode."""
+    tok = _FakeHFTok()
+    mdl = _FakeHFModel()
+
+    async def _run() -> list[tuple[str, str, str, str]]:
+        frames: list[tuple[str, str, str, str]] = []
+        async for frame in stream_verified_run(
+            prompt="Write a Python function `add(a, b)`",
+            mode="standard",
+            provider="hf_local",
+            model="Qwen/Qwen2.5-Coder-0.5B-Instruct",
+            hf_loader=lambda _m: (tok, mdl),
+        ):
+            frames.append(frame)
+        return frames
+
+    frames = asyncio.run(_run())
+    assert len(frames) >= 2
+    final_steps, final_ans, final_code, final_ev = frames[-1]
+    assert "Sandbox" in final_steps
+    assert "VERIFIED" in final_ans
+    assert "def add(" in final_code
+    assert "PASS" in final_ev
+
+
+def test_run_compare_pair_returns_side_by_side_and_summary() -> None:
+    """run_compare_pair should compare baseline and consensus cleanly via BYOK factory."""
+    seen: list[tuple[str, str, str, str]] = []
+
+    def _cloud_factory(provider: str, model: str, key: str, base_url: str) -> _FakeCloudClient:
+        seen.append((provider, model, key, base_url))
+        return _FakeCloudClient(model)
+
+    base_md, ver_md, summary_md = asyncio.run(
+        run_compare_pair(
+            prompt="Write a Python function `mul(a, b)`",
+            verification_mode="deep",
+            provider="groq",
+            model="llama-3.1-8b-instant",
+            critic_model="qwen/qwen3-32b",
+            api_key="gsk-test-secret",
+            cloud_client_factory=_cloud_factory,
+        )
+    )
+    assert "def mul(" in base_md
+    assert "VERIFIED" in ver_md
+    assert "Bảng đối chiếu nhanh" in summary_md
+    assert seen == [
+        ("groq", "llama-3.1-8b-instant", "gsk-test-secret", "https://api.groq.com/openai/v1"),
+        ("groq", "llama-3.1-8b-instant", "gsk-test-secret", "https://api.groq.com/openai/v1"),
+        ("groq", "qwen/qwen3-32b", "gsk-test-secret", "https://api.groq.com/openai/v1"),
+    ]
+
+
+def test_gradio_service_validation_and_secret_scrubbing() -> None:
+    """Missing keys, SSRF metadata URLs, 401 errors, and crashes must never leak secrets."""
+    # 1. Missing API key
+    frames_no_key = asyncio.run(
+        _collect_stream(
+            prompt="Hello",
+            provider="openrouter",
+            api_key="",
+        )
+    )
+    assert "API Key" in frames_no_key[-1][1]
+
+    # 2. Metadata SSRF blocked
+    frames_ssrf = asyncio.run(
+        _collect_stream(
+            prompt="Hello",
+            provider="openai_compatible",
+            api_key="sk-secret",
+            api_base_url="http://169.254.169.254/latest/meta-data",
+        )
+    )
+    assert "metadata" in frames_ssrf[-1][1].lower()
+
+    # 3. Upstream 401 redacts API key
+    secret = "sk-ultra-secret-999"
+
+    class _UnauthorizedClient:
+        async def generate(self, *_a: Any, **_kw: Any) -> LLMResponse:
+            req = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+            resp = httpx.Response(401, request=req, text=f"Invalid token {secret}")
+            raise httpx.HTTPStatusError(f"401 for {secret}", request=req, response=resp)
+
+    frames_401 = asyncio.run(
+        _collect_stream(
+            prompt="Hello",
+            provider="gemini",
+            api_key=secret,
+            cloud_client_factory=lambda *_a: _UnauthorizedClient(),
+        )
+    )
+    assert "API Key không hợp lệ" in frames_401[-1][1]
+    assert secret not in frames_401[-1][1]
+
+    # 4. Unexpected crash emits error_id without raw internal exception
+    class _CrashingClient:
+        async def generate(self, *_a: Any, **_kw: Any) -> LLMResponse:
+            raise RuntimeError("SECRET_DB_URI=postgres://admin:pass@internal")
+
+    frames_500 = asyncio.run(
+        _collect_stream(
+            prompt="Hello",
+            provider="groq",
+            api_key=secret,
+            cloud_client_factory=lambda *_a: _CrashingClient(),
+        )
+    )
+    assert "mã tham chiếu" in frames_500[-1][1]
+    assert "SECRET_DB_URI" not in frames_500[-1][1]
+    assert secret not in frames_500[-1][1]
+
+
+async def _collect_stream(**kwargs: Any) -> list[tuple[str, str, str, str]]:
+    out: list[tuple[str, str, str, str]] = []
+    async for item in stream_verified_run(**kwargs):
+        out.append(item)
+    return out

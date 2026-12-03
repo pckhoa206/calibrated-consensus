@@ -128,10 +128,10 @@ Kết quả thực nghiệm trên Kaggle GPU (`qwen2.5:3b + gemma3:4b`, chế đ
 
 Bộ trọng số đã lưu sẵn tại [data/models/calibrator_v1.json](data/models/calibrator_v1.json). Để bật cho Web Studio hoặc CLI, đặt `CALIBRATOR_PATH=data/models/calibrator_v1.json` trong `.env` (hoặc truyền `--calibrator data/models/calibrator_v1.json` cho benchmark CLI). Có thể chạy lại quá trình huấn luyện bằng [notebooks/kaggle_train_calibrator.ipynb](notebooks/kaggle_train_calibrator.ipynb).
 
-### 6. Triển khai công khai qua Hybrid Docker (Hugging Face Spaces Free & Render)
-Dự án hỗ trợ triển khai một chạm bằng [Dockerfile](Dockerfile) + [docker/entrypoint.sh](docker/entrypoint.sh) (chi tiết tại **[docs/DEPLOY_HF_SPACES.md](docs/DEPLOY_HF_SPACES.md)**):
-- **Hybrid Mode (Built-in Ollama + BYOK Cloud LLM):** Tự động mở cổng `7860` ngay lập tức và tải nền `qwen2.5:1.5b` + `llama3.2:1b` (miễn phí, zero-setup trên HF Spaces CPU Basic 2 vCPU / 16 GB RAM), đồng thời hỗ trợ **BYOK** trực tiếp trên UI cho **OpenRouter / Groq / Google Gemini / Custom OpenAI-Compatible** (API key chỉ lưu tạm trong `sessionStorage` trình duyệt, gửi qua `X-LLM-API-Key`, server không lưu trữ). Có thể đặt `DISABLE_BUILTIN_OLLAMA=1` để chạy gọn nhẹ ở chế độ BYOK-only trên Render Free (512 MB RAM).
-- **Sandbox Hardening & An toàn đa người dùng:** Container chạy với non-root `uid=1000`, giới hạn đồng thời/hàng đợi và per-IP rate limit (`RATE_LIMIT_PER_MINUTE=20`); Python sandbox chạy với `python -I`, **làm sạch biến môi trường (`sanitized env`)** ngăn rò rỉ secret của server, và áp dụng POSIX `rlimit` (`RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_AS` trên Linux).
+### 6. Triển khai công khai miễn phí (Hugging Face Spaces Gradio / Render Docker)
+Dự án hỗ trợ 2 phương án deploy (chi tiết từng bước tại **[docs/DEPLOY_HF_SPACES.md](docs/DEPLOY_HF_SPACES.md)**):
+- **Hugging Face Spaces Free (`SDK = Gradio`, 2 vCPU / 16 GB RAM, `$0`):** Chạy qua [app.py](app.py) + [requirements.txt](requirements.txt) với model built-in `Qwen/Qwen2.5-Coder-0.5B-Instruct` (không cần API key) **kèm BYOK** (**OpenRouter / Groq / Google Gemini / Custom OpenAI-Compatible**).
+- **Docker (Render Free BYOK-only hoặc VPS / HF Pro):** Đóng gói qua [Dockerfile](Dockerfile) + [docker/entrypoint.sh](docker/entrypoint.sh), phục vụ nguyên bản Web Studio SSE (`POST /api/ask/stream`), chạy non-root `uid=1000`, tắt `/docs` khi `ENABLE_API_DOCS=false`, per-IP rate limit và Python sandbox cô lập (`python -I`, sanitized env, POSIX `rlimit`).
 
 ```bash
 docker build -t calibrated-consensus:latest .

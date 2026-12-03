@@ -1,124 +1,109 @@
-# Triển khai Hybrid Docker lên Hugging Face Spaces (Free) & Render
+# Triển khai Calibrated Consensus lên Hugging Face Spaces (Miễn phí) & Docker / Render
 
-Tài liệu này hướng dẫn đóng gói và triển khai **Calibrated Consensus Web Studio** theo mô hình **Hybrid (Built-in Ollama + BYOK Cloud LLM)** bằng Docker:
+Tài liệu này hướng dẫn 2 cách đưa **Calibrated Consensus** lên môi trường công khai với chi phí **`$0`**:
 
-- **Chế độ Built-in Ollama (Zero-setup, miễn phí):** Container tự chạy `ollama serve` bên trong và tải nền sẵn 2 model gọn nhẹ (`qwen2.5:1.5b` + `llama3.2:1b`) sau khi web server đã mở cổng `7860`. Người dùng truy cập có thể dùng ngay không cần API key (~20–60 giây/câu trên gói Free **CPU Basic 2 vCPU / 16 GB RAM**).
-- **Chế độ BYOK — Bring Your Own Key (Tức thì 2–5 giây):** Ngay trên giao diện Web Studio, người dùng có thể chọn **OpenRouter**, **Groq**, **Google Gemini**, hoặc **Custom OpenAI-Compatible** và nhập API key cá nhân. API key **chỉ lưu tạm trong `sessionStorage` của trình duyệt**, được gửi kèm qua header `X-LLM-API-Key` trên từng request — **server không lưu đĩa và không ghi log key**. Ngay cả khi model built-in đang tải nền (`ollama_warming_up: true`), BYOK vẫn chạy ngay lập tức.
-- **Bảo vệ tài nguyên & Sandbox Hardening:** Chạy bằng user non-root `uid=1000`, giới hạn đồng thời (`MAX_CONCURRENT_REQUESTS=1`, hàng đợi `MAX_QUEUED_REQUESTS=8`), giới hạn tần suất theo IP (`RATE_LIMIT_PER_MINUTE=20`), và sandbox cô lập (`python -I`, làm sạch biến môi trường tránh rò rỉ secret, áp dụng `RLIMIT_CPU` / `RLIMIT_FSIZE` / `RLIMIT_AS` trên Linux, timeout `8s`).
+1. **Hướng 1 (Khuyên dùng, Miễn phí 100% trên Hugging Face Spaces): `SDK = Gradio`** dùng [app.py](../app.py) + [requirements.txt](../requirements.txt) — chạy trực tiếp trên gói **CPU Basic (2 vCPU · 16 GB RAM, Free)** với cả **Model Built-in miễn phí (`Qwen/Qwen2.5-Coder-0.5B-Instruct`)** lẫn **BYOK Cloud API** (OpenRouter / Groq / Google Gemini / Custom).
+2. **Hướng 2 (Render Free / Self-host / HF Pro): `Docker SDK`** dùng [Dockerfile](../Dockerfile) — giữ nguyên giao diện FastAPI + SSE tại [index.html](../src/verified_ai/web/static/index.html) (*lưu ý: tạo Space `Docker SDK` mới trên Hugging Face hiện yêu cầu gói trả phí; gói Free của Render `512 MB RAM` dùng `DISABLE_BUILTIN_OLLAMA=1` ở chế độ BYOK-only*).
 
 ---
 
-## 1. Triển khai lên Hugging Face Spaces (Docker SDK — Free CPU Basic)
+## 1. Triển khai Miễn Phí lên Hugging Face Spaces (`SDK = Gradio`)
 
-### Bước 1: Tạo Space mới
+### Điểm nổi bật của chế độ Hybrid trên Gradio Space
+- **Dùng ngay không cần API Key (Built-in CPU):** Sử dụng `HuggingFaceLocalClient` nạp `Qwen/Qwen2.5-Coder-0.5B-Instruct` trực tiếp trên **16 GB RAM miễn phí** (cache lưu ở `/tmp/hf_cache` khi có biến `SPACE_ID`). Lần chạy đầu sẽ mất vài chục giây tải weight từ Hub; mặc định chọn mode `standard` để phản hồi gọn trên 2 vCPU.
+- **Tăng tốc tức thì với BYOK (2–5 giây):** Người dùng có thể chuyển Provider sang **OpenRouter**, **Groq**, **Google Gemini**, hoặc **Custom OpenAI-Compatible** và dán API key cá nhân (chỉ dùng trong RAM của phiên hiện tại, không lưu đĩa, không ghi log) để chạy **Deep Debate 2 model khác họ**.
+- **An toàn Sandbox & Backend:** Code sinh ra luôn chạy qua `python -I` với biến môi trường đã làm sạch (`sanitized env`, chặn lộ token/secret), giới hạn thời gian `8s` và POSIX `rlimit` (`RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_AS` trên Linux).
+
+### Bước 1: Tạo Space miễn phí
 1. Truy cập [huggingface.co/new-space](https://huggingface.co/new-space).
-2. Đặt tên Space (ví dụ `calibrated-consensus`), chọn **Space SDK = `Docker` → `Blank`**.
-3. Chọn phần cứng **CPU Basic — 2 vCPU · 16 GB RAM (Free)**.
+2. Đặt tên Space (ví dụ `calibrated-consensus`).
+3. Chọn **Space SDK = `Gradio`** (`Blank`), phần cứng **CPU Basic — 2 vCPU · 16 GB RAM (Free)**.
 
-### Bước 2: Thêm YAML frontmatter vào `README.md` của Space
-Hugging Face Spaces đọc cấu hình Docker từ khối YAML ở đầu file `README.md` trên nhánh mặc định của Space. Đảm bảo phần đầu `README.md` của Space có đúng frontmatter sau:
+### Bước 2: Cấu hình YAML frontmatter ở đầu `README.md` của Space
+Khi push lên Hugging Face Space, hãy đặt khối YAML sau ở **đầu file `README.md` trên nhánh `main` của Space** để HF Spaces chạy [app.py](../app.py) bằng Gradio 5:
 
 ```yaml
 ---
-title: Calibrated Consensus
+title: Calibrated Consensus Studio
 emoji: 🛡️
 colorFrom: blue
 colorTo: indigo
-sdk: docker
-app_port: 7860
+sdk: gradio
+sdk_version: 5.23.1
+app_file: app.py
 pinned: false
 ---
 ```
 
-> **Lưu ý:** Giữ nguyên nội dung `README.md` bên dưới khối `--- ... ---`. Khóa `sdk: docker` và `app_port: 7860` là bắt buộc để HF Spaces định tuyến traffic vào `uvicorn` chạy tại `0.0.0.0:7860`.
+> **Lưu ý:** HF Spaces tự cài các thư viện trong [requirements.txt](../requirements.txt) (`gradio`, `transformers`, `torch`, `accelerate`, `httpx`, `pydantic`) và chạy `app.py` (tự thêm `src/` vào `sys.path`).
 
-### Bước 3: Push mã nguồn lên Space
+### Bước 3: Cài `hf` CLI, đăng nhập & push lên Space
 ```bash
+# 1. Cài Hugging Face CLI chính thức
+curl -LsSf https://hf.co/cli/install.sh | bash
+hf --version
+
+# 2. Đăng nhập (mở URL hiển thị trên trình duyệt và nhập mã xác nhận)
+hf auth login
+
+# 3. Push repository lên Space
 git remote add space https://huggingface.co/spaces/<YOUR_HF_USERNAME>/<YOUR_SPACE_NAME>
 git push space main
 ```
 
-(Hoặc dùng **GitHub Actions** đồng bộ tự động nhánh `main` sang Space repo kèm `HF_TOKEN`.)
-
-### Bước 4: Khởi động & Kiểm tra sức khỏe
-1. HF Spaces sẽ build `Dockerfile` (`python:3.12-slim` + `uv` + `ollama`, chạy với `USER 1000`).
-2. Khi container chạy, `docker/entrypoint.sh` mở cổng `7860` **ngay lập tức** (`exec uv run --no-sync uvicorn ...`) để không bị lỗi startup timeout, đồng thời khởi động `ollama serve` và tải nền `qwen2.5:1.5b` + `llama3.2:1b`.
-3. Mở Space URL hoặc kiểm tra endpoint `GET /api/health`:
-   - Khi đang tải model: `"ollama_warming_up": true` — UI hiển thị banner thông báo và cho phép dùng BYOK ngay.
-   - Khi tải xong: `"ollama_warming_up": false` — sẵn sàng cho cả Built-in Ollama lẫn BYOK.
+### Biến môi trường tuỳ chọn trên HF Gradio Space (Settings → Variables)
+| Biến môi trường | Mặc định | Ý nghĩa |
+| :--- | :--- | :--- |
+| `CALIBRATOR_PATH` | `data/models/calibrator_v1.json` | Bật/chỉ định file trọng số Logistic Calibrator. |
+| `SANDBOX_TIMEOUT_SECONDS` | `8` | Thời gian chạy tối đa cho mỗi lần thực thi code trong sandbox. |
+| `HF_HOME` | `/tmp/hf_cache` *(khi có `SPACE_ID`)* | Thư mục lưu cache model Hugging Face có quyền ghi. |
 
 ---
 
-## 2. Triển khai lên Render (Docker — BYOK-Only Mode)
+## 2. Triển khai bằng Docker (Render Free / Self-host VPS / HF Pro)
 
-Gói **Render Free Web Service** giới hạn **512 MB RAM**, không đủ để nạp model Ollama cục bộ trong container, nhưng chạy rất mượt ở chế độ **BYOK-only** (tắt built-in Ollama):
+Nếu bạn muốn giữ nguyên giao diện **FastAPI + SSE Web Studio** ([index.html](../src/verified_ai/web/static/index.html)) và triển khai lên **Render**, máy chủ VPS riêng, hoặc Hugging Face gói **PRO/Team (`sdk: docker`)**, hãy dùng [Dockerfile](../Dockerfile) + [docker/entrypoint.sh](../docker/entrypoint.sh).
+
+### Chạy trên Render (Free Web Service — BYOK-Only Mode)
+Gói **Render Free** giới hạn **512 MB RAM**, không đủ chạy Ollama cục bộ trong container nhưng chạy mượt ở chế độ **BYOK-only**:
 
 1. Vào [dashboard.render.com](https://dashboard.render.com) → **New + → Web Service** → kết nối GitHub repo.
-2. Chọn **Language / Runtime: `Docker`** (Render tự nhận `Dockerfile` ở thư mục gốc).
-3. Chọn **Instance Type: `Free`**.
-4. Trong mục **Environment Variables**, thêm:
+2. Chọn **Language / Runtime: `Docker`**, **Instance Type: `Free`**.
+3. Thêm **Environment Variables**:
    - `DISABLE_BUILTIN_OLLAMA=1` *(bắt buộc trên gói 512 MB RAM — bỏ qua `ollama serve` và warmup)*
-   - `DEFAULT_VERIFICATION_MODE=deep` *(tuỳ chọn, khuyến nghị khi người dùng chạy BYOK cloud model tốc độ cao)*
-   - `CALIBRATOR_PATH=data/models/calibrator_v1.json` *(tuỳ chọn, bật Learned Logistic Calibrator)*
-5. **Health Check Path:** `/api/health`.
-6. Bấm **Create Web Service**. Render tự truyền biến `PORT`, và `docker/entrypoint.sh` tự lắng nghe trên `0.0.0.0:${PORT:-7860}`.
+   - `ENABLE_API_DOCS=false` *(tắt `/docs`, `/redoc`, `/openapi.json`)*
+   - `DEFAULT_VERIFICATION_MODE=deep` *(tuỳ chọn, phù hợp khi user dùng BYOK cloud nhanh)*
+   - `CALIBRATOR_PATH=data/models/calibrator_v1.json`
+4. **Health Check Path:** `/api/health` → **Create Web Service**.
 
----
-
-## 3. Biến môi trường hỗ trợ (Space Variables / Docker `-e`)
-
+### Biến môi trường hỗ trợ cho bản Docker (`Dockerfile`)
 | Biến môi trường | Mặc định trong `Dockerfile` | Ý nghĩa |
 | :--- | :--- | :--- |
-| `PORT` | `7860` | Cổng HTTP của FastAPI/Uvicorn (`7860` cho HF Spaces). |
-| `DISABLE_BUILTIN_OLLAMA` | `0` *(unset)* | Đặt `1` để tắt Ollama tích hợp (chế độ BYOK-only cho Render/Fly RAM thấp). |
+| `PORT` | `7860` | Cổng HTTP của FastAPI/Uvicorn (`$PORT` trên Render, `7860` cho HF/Docker). |
+| `DISABLE_BUILTIN_OLLAMA` | `0` *(unset)* | Đặt `1` để tắt Ollama tích hợp (chế độ BYOK-only cho Render 512 MB RAM). |
 | `OLLAMA_HOST` | `127.0.0.1:11434` | Địa chỉ lắng nghe nội bộ của `ollama serve`. |
 | `OLLAMA_MODELS` | `/tmp/ollama/models` | Thư mục lưu weight model (ghi được bởi `uid=1000`). |
-| `OLLAMA_WARMUP_MODELS` | `qwen2.5:1.5b,llama3.2:1b` | Danh sách model (phân tách bằng dấu phẩy) tải nền khi container khởi động. |
-| `LOCAL_MODEL` | `qwen2.5:1.5b` | Model mặc định cho Agent A (Generator) ở provider `ollama`. |
-| `CRITIC_MODEL` | `llama3.2:1b` | Model mặc định cho Agent B (Critic) ở provider `ollama`. |
-| `DEFAULT_VERIFICATION_MODE` | `standard` | Chế độ kiểm chứng mặc định trên UI (`fast` / `standard` / `deep` / `auto`). |
-| `MAX_CONCURRENT_REQUESTS` | `1` | Số request chạy song song tối đa (tránh tranh chấp CPU trên 2 vCPU). |
+| `OLLAMA_WARMUP_MODELS` | `qwen2.5:1.5b,llama3.2:1b` | Danh sách model tải nền khi container khởi động. |
+| `LOCAL_MODEL` | `qwen2.5:1.5b` | Model mặc định cho Agent A ở provider `ollama`. |
+| `CRITIC_MODEL` | `llama3.2:1b` | Model mặc định cho Agent B ở provider `ollama`. |
+| `DEFAULT_VERIFICATION_MODE` | `standard` | Chế độ mặc định trên UI (`fast` / `standard` / `deep` / `auto`). |
+| `MAX_CONCURRENT_REQUESTS` | `1` | Số request chạy song song tối đa. |
 | `MAX_QUEUED_REQUESTS` | `8` | Độ dài hàng đợi tối đa trước khi trả HTTP `429`. |
 | `RATE_LIMIT_PER_MINUTE` | `20` | Giới hạn request/phút trên mỗi IP (`0` để tắt). |
-| `SANDBOX_TIMEOUT_SECONDS` | `8` | Thời gian chạy tối đa cho mỗi lần thực thi code trong sandbox Python. |
-| `ENABLE_API_DOCS` | `false` | Tắt `/docs`, `/redoc`, `/openapi.json` trên Docker/production (`true` khi phát triển cục bộ). |
-| `CALIBRATOR_PATH` | *(trống)* | Đặt `data/models/calibrator_v1.json` để bật hiệu chuẩn Logistic đã huấn luyện. |
+| `SANDBOX_TIMEOUT_SECONDS` | `8` | Timeout thực thi sandbox Python. |
+| `ENABLE_API_DOCS` | `false` | Tắt `/docs`, `/redoc`, `/openapi.json` trên production (`true` khi dev local). |
+| `CALIBRATOR_PATH` | *(trống)* | Đặt `data/models/calibrator_v1.json` để bật hiệu chuẩn Logistic. |
 
 ### Bảo mật phơi bày Backend khi triển khai công khai (Backend Exposure Hardening)
+- **Tắt tài liệu API mặc định:** `/docs`, `/redoc`, `/openapi.json` bị tắt khi `ENABLE_API_DOCS=false`.
+- **Ẩn thông tin nội bộ & lỗi thô:** Không trả URL nội bộ (`ollama_url`), đường dẫn file (`/api/feedback`), hoặc thông điệp exception thô trong `500`/`503` (lỗi chi tiết chỉ ghi log phía server kèm mã `error_id`).
+- **Giới hạn tần suất theo IP:** Áp dụng đồng bộ cho `/api/ask`, `/api/ask/stream`, `/api/compare`, và `/api/feedback`.
+- **Security Headers:** Gắn `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: SAMEORIGIN`.
 
-Khi triển khai công khai trên Docker / Hugging Face Spaces, backend áp dụng sẵn các lớp bảo vệ giảm thiểu rò rỉ thông tin:
-
-- **Tắt tài liệu API mặc định:** `/docs`, `/redoc`, và `/openapi.json` bị vô hiệu hóa (`ENABLE_API_DOCS=false`; mặc định `true` cho môi trường phát triển cục bộ).
-- **Ẩn thông tin nội bộ & lỗi thô:** Không trả về URL nội bộ (`ollama_url`), đường dẫn hệ thống tệp (`/api/feedback`), hoặc thông điệp stack/exception thô của Python trong các phản hồi `500`/`503` (chi tiết lỗi chỉ được ghi log phía server kèm mã `error_id`).
-- **Giới hạn tần suất theo IP (Per-IP Rate Limiting):** Áp dụng đồng bộ cho `/api/ask`, `/api/ask/stream`, `/api/compare`, và `/api/feedback` theo cấu hình `RATE_LIMIT_PER_MINUTE`.
-- **Security Headers:** Tự động gắn `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, và `X-Frame-Options: SAMEORIGIN` (tương thích với iframe nhúng của Hugging Face Spaces).
-
----
-
-## 4. Kiểm thử Docker cục bộ trước khi Deploy
-
-### Build Docker image
+### Kiểm thử Docker cục bộ
 ```bash
 docker build -t calibrated-consensus:latest .
-```
-
-### Chạy chế độ Hybrid đầy đủ (giống Hugging Face Spaces Free)
-```bash
 docker run --rm -p 7860:7860 calibrated-consensus:latest
-```
-Mở trình duyệt tại **http://127.0.0.1:7860** hoặc kiểm tra nhanh health endpoint:
-```bash
-curl -s http://127.0.0.1:7860/api/health
-```
-
-### Chạy chế độ BYOK-only (giống Render 512 MB RAM, không tải Ollama)
-```bash
+# Hoặc chế độ BYOK-only (giống Render):
 docker run --rm -p 7860:7860 -e DISABLE_BUILTIN_OLLAMA=1 calibrated-consensus:latest
-```
-
-### (Tuỳ chọn) Gắn volume giữ cache model Ollama giữa các lần restart cục bộ
-```bash
-docker run --rm -p 7860:7860 \
-  -v calibrated_ollama_models:/tmp/ollama/models \
-  calibrated-consensus:latest
 ```

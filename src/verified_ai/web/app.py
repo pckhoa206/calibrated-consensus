@@ -2,7 +2,6 @@
 
 import asyncio
 import inspect
-import ipaddress
 import json
 import logging
 import time
@@ -13,7 +12,6 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -25,6 +23,13 @@ from verified_ai.agents.consensus import EventCallback
 from verified_ai.config import Settings, load_settings
 from verified_ai.eval.calibrator import LearnedCalibrator
 from verified_ai.llm import LLMClient, OllamaClient, OpenAICompatibleClient
+from verified_ai.llm.providers import (
+    CLOUD_PROVIDER_BASE_URLS,
+    validate_and_resolve_cloud_base_url,
+)
+from verified_ai.llm.providers import (
+    scrub_secret as _scrub_secret,
+)
 from verified_ai.schemas import VerificationMode, VerifiedResponse
 
 logger = logging.getLogger(__name__)
@@ -42,20 +47,7 @@ ProviderName = Literal["ollama", "openrouter", "groq", "gemini", "openai_compati
 ClientFactory = Callable[[str], LLMClient]
 CloudClientFactory = Callable[[ProviderName, str, str, str], LLMClient]
 
-_CLOUD_PROVIDER_BASE_URLS: dict[str, str] = {
-    "openrouter": "https://openrouter.ai/api/v1",
-    "groq": "https://api.groq.com/openai/v1",
-    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
-}
-
-_BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
-    {
-        "169.254.169.254",
-        "metadata.google.internal",
-        "metadata.goog",
-        "100.100.100.200",
-    }
-)
+_CLOUD_PROVIDER_BASE_URLS = CLOUD_PROVIDER_BASE_URLS
 
 
 class AskRequest(BaseModel):
@@ -147,42 +139,10 @@ def _validate_and_resolve_base_url(
     provider: ProviderName, api_base_url: str | None
 ) -> str:
     """Validate and return the target OpenAI-compatible base URL for cloud providers."""
-    if provider in _CLOUD_PROVIDER_BASE_URLS:
-        return _CLOUD_PROVIDER_BASE_URLS[provider]
-
-    raw = (api_base_url or "").strip()
-    parsed = urlparse(raw)
-    hostname = (parsed.hostname or "").lower().rstrip(".")
-    if parsed.scheme not in {"http", "https"} or not hostname:
-        raise HTTPException(
-            status_code=400,
-            detail="Vui lòng nhập api_base_url hợp lệ (bắt đầu bằng http:// hoặc https://).",
-        )
-
-    if hostname in _BLOCKED_METADATA_HOSTS:
-        raise HTTPException(
-            status_code=400,
-            detail="api_base_url không được phép trỏ tới địa chỉ metadata nội bộ.",
-        )
-
     try:
-        ip_obj = ipaddress.ip_address(hostname)
-    except ValueError:
-        ip_obj = None
-    if ip_obj is not None and ip_obj.is_link_local:
-        raise HTTPException(
-            status_code=400,
-            detail="api_base_url không được phép trỏ tới địa chỉ link-local/metadata.",
-        )
-
-    return raw.rstrip("/")
-
-
-def _scrub_secret(text: str, secret: str) -> str:
-    """Redact any accidental occurrence of an API key from error details."""
-    if not secret:
-        return text
-    return text.replace(secret, "[REDACTED]")
+        return validate_and_resolve_cloud_base_url(provider, api_base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _map_llm_error(
