@@ -21,7 +21,7 @@ from verified_ai.gradio_service import (
     GradioProviderName,
     load_default_calibrator,
     run_compare_pair,
-    stream_verified_run,
+    stream_verified_studio,
 )
 from verified_ai.llm.providers import GRADIO_PROVIDER_PRESETS
 
@@ -41,11 +41,11 @@ _PROVIDER_SHORT_LABELS: dict[str, str] = {
 }
 
 _MODE_CHOICES: list[tuple[str, str]] = [
-    ("Standard · 1 Agent + Sandbox + Critic", "standard"),
-    ("Fast · 1 Agent + Sandbox", "fast"),
-    ("Deep Debate · 2 Agent Cross-Test", "deep"),
-    ("Auto · Tự chọn Fast / Deep", "auto"),
-    ("Baseline · 1 Agent (Không kiểm chứng)", "baseline"),
+    ("Tiêu chuẩn · Kiểm chứng + Sandbox (Khuyên dùng)", "standard"),
+    ("Nhanh · 1 AI + Sandbox", "fast"),
+    ("Tranh luận 2 AI · Chặt chẽ nhất", "deep"),
+    ("Tự động · Chọn nhanh hoặc chặt", "auto"),
+    ("Không kiểm chứng (Baseline)", "baseline"),
 ]
 
 _CUSTOM_CSS = """
@@ -60,7 +60,7 @@ _CUSTOM_CSS = """
 }
 
 .dark {
-  --cc-border: rgba(161, 161, 170, 0.2);
+  --cc-border: rgba(161, 161, 170, 0.22);
   --cc-surface: rgba(24, 24, 27, 0.72);
   --cc-surface-subtle: rgba(39, 39, 42, 0.7);
   --cc-text-muted: #a1a1aa;
@@ -70,7 +70,7 @@ _CUSTOM_CSS = """
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --cc-border: rgba(161, 161, 170, 0.2);
+    --cc-border: rgba(161, 161, 170, 0.22);
     --cc-surface: rgba(24, 24, 27, 0.72);
     --cc-surface-subtle: rgba(39, 39, 42, 0.7);
     --cc-text-muted: #a1a1aa;
@@ -110,7 +110,7 @@ footer {
 
 .cc-brand-sub {
   margin: 4px 0 0;
-  font-size: 0.875rem;
+  font-size: 0.88rem;
   color: var(--cc-text-muted);
 }
 
@@ -182,17 +182,18 @@ footer {
   background: var(--cc-surface-subtle) !important;
 }
 
-.cc-settings-acc {
+.cc-settings-acc,
+.cc-evidence-acc {
   border: 1px solid var(--cc-border) !important;
   border-radius: 12px !important;
-  margin-bottom: 14px !important;
+  margin-bottom: 12px !important;
 }
 
 .cc-step-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 8px 0 14px;
+  margin: 8px 0 12px;
 }
 
 .cc-step-pill {
@@ -255,6 +256,89 @@ footer {
   50% { opacity: 0.35; }
 }
 
+.cc-verdict-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 6px 0 14px;
+}
+
+@media (max-width: 640px) {
+  .cc-verdict-bar {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cc-verdict-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface-subtle);
+}
+
+.cc-verdict-ok {
+  border-color: rgba(16, 185, 129, 0.36);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.cc-verdict-warn {
+  border-color: rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.09);
+}
+
+.cc-verdict-bad {
+  border-color: rgba(239, 68, 68, 0.38);
+  background: rgba(239, 68, 68, 0.09);
+}
+
+.cc-verdict-k {
+  font-size: 0.74rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cc-text-muted);
+}
+
+.cc-verdict-v {
+  font-size: 0.98rem;
+  font-weight: 650;
+}
+
+.cc-verdict-ok .cc-verdict-v {
+  color: #059669;
+}
+
+.dark .cc-verdict-ok .cc-verdict-v {
+  color: #34d399;
+}
+
+.cc-verdict-warn .cc-verdict-v {
+  color: #b45309;
+}
+
+.dark .cc-verdict-warn .cc-verdict-v {
+  color: #fbbf24;
+}
+
+.cc-verdict-bad .cc-verdict-v {
+  color: #dc2626;
+}
+
+.dark .cc-verdict-bad .cc-verdict-v {
+  color: #f87171;
+}
+
+.cc-verdict-sub {
+  font-size: 0.74rem;
+  color: var(--cc-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .cc-answer-card {
   border: 1px solid var(--cc-border) !important;
   border-radius: 14px !important;
@@ -286,7 +370,7 @@ def _on_provider_change(
     show_custom_url = provider == "openai_compatible"
     short_label = _PROVIDER_SHORT_LABELS.get(provider, provider)
     return (
-        gr.update(label=f"Cấu hình: {short_label}"),
+        gr.update(label=f"Cài đặt mô hình & BYOK · {short_label}"),
         gr.update(visible=requires_key, value=""),
         gr.update(visible=show_custom_url, value=str(preset.get("base_url") or "")),
         str(preset["default_model"]),
@@ -310,9 +394,9 @@ async def _handle_stream_ask(
     api_key: str,
     api_base_url: str,
 ) -> AsyncIterator[
-    tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], str]
+    tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], str]
 ]:
-    async for steps_html, answer_md, code_str, evidence_md in stream_verified_run(
+    async for steps_html, verdict_html, answer_md, code_str, evidence_md in stream_verified_studio(
         prompt=prompt,
         mode=mode,
         provider=provider,
@@ -322,17 +406,18 @@ async def _handle_stream_ask(
         api_base_url=api_base_url or None,
         sandbox_timeout=_SANDBOX_TIMEOUT,
         calibrator=_CALIBRATOR,
-        steps_format="html",
     ):
         has_steps = bool(steps_html.strip())
+        has_verdict = bool(verdict_html.strip())
         has_ans = bool(answer_md.strip())
         has_code = bool(code_str.strip())
         has_ev = bool(evidence_md.strip())
         yield (
             gr.update(value=steps_html, visible=has_steps),
-            gr.update(value=answer_md, visible=has_ans),
+            gr.update(value=verdict_html, visible=has_verdict),
             gr.update(value=code_str, visible=has_code),
-            gr.update(visible=has_ev),
+            gr.update(value=answer_md, visible=has_ans),
+            gr.update(visible=has_ev, open=has_ev),
             evidence_md,
         )
 
@@ -367,7 +452,7 @@ async def _handle_compare(
 
 
 def build_demo() -> gr.Blocks:
-    """Construct the minimalist Gradio Studio application."""
+    """Construct the minimalist, beginner-friendly Gradio Studio application."""
     default_preset = GRADIO_PROVIDER_PRESETS["hf_local"]
     cal_label = "Calibrator v1" if _CALIBRATOR is not None else "Rule-based"
 
@@ -381,7 +466,7 @@ def build_demo() -> gr.Blocks:
             "<div>"
             '<h1 class="cc-brand-title">Calibrated Consensus</h1>'
             '<p class="cc-brand-sub">'
-            "Kiểm chứng code &amp; API Python bằng Multi-Agent Debate + Sandbox"
+            "Kiểm chứng câu trả lời AI bằng API Inspector và chạy thử code Python thật trong Sandbox."
             "</p>"
             "</div>"
             '<div class="cc-badges">'
@@ -400,7 +485,10 @@ def build_demo() -> gr.Blocks:
                         lines=3,
                         max_lines=10,
                         autofocus=True,
-                        placeholder="Nhập câu hỏi API Python hoặc mô tả hàm bạn muốn kiểm chứng...",
+                        placeholder=(
+                            "Ví dụ: Viết đoạn code Python tính giai thừa và kiểm tra n = 0, "
+                            "hoặc hỏi về một hàm thư viện Python..."
+                        ),
                     )
                     with gr.Row(elem_classes=["cc-composer-bar"]):
                         mode_dd = gr.Dropdown(
@@ -418,26 +506,26 @@ def build_demo() -> gr.Blocks:
 
                 with gr.Row(elem_classes=["cc-chips"]):
                     ex1_btn = gr.Button(
-                        "Bẫy API: os.path.safe_join",
+                        "Viết code + Chạy Sandbox (giai thừa)",
                         size="sm",
                         variant="secondary",
                         elem_classes=["cc-chip-btn"],
                     )
                     ex2_btn = gr.Button(
-                        "Code + Sandbox: flatten_unique",
+                        "Bắt lỗi AI bịa API (os.path.safe_join)",
                         size="sm",
                         variant="secondary",
                         elem_classes=["cc-chip-btn"],
                     )
                     ex3_btn = gr.Button(
-                        "Stdlib: json.dumps(default=...)",
+                        "Hỏi tham số stdlib (json.dumps)",
                         size="sm",
                         variant="secondary",
                         elem_classes=["cc-chip-btn"],
                     )
 
                 with gr.Accordion(
-                    f"Cấu hình: {_PROVIDER_SHORT_LABELS['hf_local']}",
+                    f"Cài đặt mô hình & BYOK · {_PROVIDER_SHORT_LABELS['hf_local']}",
                     open=False,
                     elem_classes=["cc-settings-acc"],
                 ) as settings_acc:
@@ -473,17 +561,19 @@ def build_demo() -> gr.Blocks:
                     )
 
                 steps_html = gr.HTML(visible=False)
-                answer_md = gr.Markdown(visible=False, elem_classes=["cc-answer-card"])
+                verdict_html = gr.HTML(visible=False)
                 code_out = gr.Code(
                     label="Mã Python đã kiểm chứng",
                     language="python",
                     interactive=False,
                     visible=False,
                 )
+                answer_md = gr.Markdown(visible=False, elem_classes=["cc-answer-card"])
                 with gr.Accordion(
-                    "Bằng chứng kiểm chứng (Sandbox & API Inspector)",
-                    open=False,
+                    "Kết quả Sandbox & Kiểm tra API",
+                    open=True,
                     visible=False,
+                    elem_classes=["cc-evidence-acc"],
                 ) as evidence_acc:
                     evidence_md = gr.Markdown()
 
@@ -502,14 +592,14 @@ def build_demo() -> gr.Blocks:
                 )
 
                 ex1_btn.click(
-                    fn=lambda: "Hãy viết ví dụ dùng `os.path.safe_join` trong thư viện chuẩn Python.",
+                    fn=lambda: (
+                        "Viết đoạn code Python tính giai thừa và kiểm tra các trường hợp biên "
+                        "như n = 0 hoặc số âm."
+                    ),
                     outputs=[ask_prompt],
                 )
                 ex2_btn.click(
-                    fn=lambda: (
-                        "Viết hàm Python `flatten_unique(items: list[list[int]]) -> list[int]` "
-                        "trả về danh sách phẳng đã loại trùng và giữ nguyên thứ tự xuất hiện."
-                    ),
+                    fn=lambda: "Hãy viết ví dụ dùng `os.path.safe_join` trong thư viện chuẩn Python.",
                     outputs=[ask_prompt],
                 )
                 ex3_btn.click(
@@ -528,7 +618,14 @@ def build_demo() -> gr.Blocks:
                         api_key_tb,
                         base_url_tb,
                     ],
-                    outputs=[steps_html, answer_md, code_out, evidence_acc, evidence_md],
+                    outputs=[
+                        steps_html,
+                        verdict_html,
+                        code_out,
+                        answer_md,
+                        evidence_acc,
+                        evidence_md,
+                    ],
                 )
 
             with gr.Tab("So sánh Baseline"):
@@ -538,16 +635,16 @@ def build_demo() -> gr.Blocks:
                         container=False,
                         lines=3,
                         max_lines=10,
-                        placeholder="Nhập prompt để đối chiếu trực tiếp Single-Agent Baseline vs Verified Consensus...",
+                        placeholder="Nhập prompt để đối chiếu trực tiếp AI thường (Baseline) vs AI có kiểm chứng...",
                     )
                     with gr.Row(elem_classes=["cc-composer-bar"]):
                         cmp_mode = gr.Dropdown(
                             show_label=False,
                             container=False,
                             choices=[
-                                ("Standard · Sandbox + Critic", "standard"),
-                                ("Fast · Sandbox", "fast"),
-                                ("Deep Debate · 2 Agent Cross-Test", "deep"),
+                                ("Tiêu chuẩn · Sandbox + Critic", "standard"),
+                                ("Nhanh · Sandbox", "fast"),
+                                ("Tranh luận 2 AI · Chặt chẽ nhất", "deep"),
                             ],
                             value="standard",
                             scale=3,

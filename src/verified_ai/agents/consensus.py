@@ -28,10 +28,20 @@ from verified_ai.tools.api_inspector import (
 from verified_ai.tools.sandbox import extract_python_code, run_python_sandbox_async
 
 _CODING_PROMPT_RE = re.compile(
-    r"\bviết hàm\b|\bwrite (?:a )?python function\b|\bimplement\b.*\bfunction\b|\bdef [a-z_][a-z0-9_]*\s*\(",
+    r"\b(?:viết|tạo|sinh|lập\s+trình|xây\s+dựng|cài\s+đặt)\s+"
+    r"(?:một\s+|các\s+|ra\s+)?(?:hàm|đoạn\s+code|code|chương\s+trình|script|class|lớp|thuật\s+toán)\b"
+    r"|\b(?:viết|tạo|sinh|lập\s+trình)\s+(?:bằng\s+)?python\b"
+    r"|\bsửa\s+(?:lỗi\s+)?(?:đoạn\s+)?code\b"
+    r"|\b(?:write|create|generate|build|code)\s+"
+    r"(?:a\s+|an\s+|me\s+a\s+|some\s+)?(?:python\s+)?"
+    r"(?:function|code|script|program|class|algorithm|snippet)\b"
+    r"|\bimplement\b.*\b(?:function|class|algorithm|method|in\s+python)\b"
+    r"|\bdef\s+[a-z_][a-z0-9_]*\s*\("
+    r"|\bclass\s+[A-Z][A-Za-z0-9_]*\s*[:(]",
     re.IGNORECASE,
 )
 _FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_-]*)\s*\n(.*?)```", re.DOTALL)
+_UNCLOSED_FENCE_RE = re.compile(r"```(?:python|py)?\s*\n(.*)\Z", re.DOTALL | re.IGNORECASE)
 _WORD_RE = re.compile(r"[a-zA-Z0-9_À-ỹ]{3,}")
 
 _CODING_GENERATOR_PROMPT = """You are Agent 1 (Python Coder). Write clean, standalone Python code matching the exact function name and signature requested, handling all edge cases without mutating inputs unless asked.
@@ -109,8 +119,12 @@ def extract_code_and_tests(text: str) -> tuple[str | None, str | None]:
         elif tests_block is None:
             tests_block = cleaned
 
-    if code_block is None and "def " in text:
-        code_block = extract_python_code(text)
+    if code_block is None:
+        unclosed = _UNCLOSED_FENCE_RE.search(text)
+        if unclosed and unclosed.group(1).strip():
+            code_block = unclosed.group(1).strip()
+        elif "def " in text:
+            code_block = extract_python_code(text)
     return code_block, tests_block
 
 
@@ -901,12 +915,12 @@ class MultiAgentConsensus:
             ms=gen_ms,
             detail="Abstained" if abstained else "Answer generated",
         )
-        await _emit_step(
-            on_event,
-            node="sandbox",
-            label="Sandbox",
-            status="skipped",
-            detail="Q&A mode (no sandbox execution)",
+        exec_result = await self._maybe_run_qa_sandbox(
+            code=code,
+            abstained=abstained,
+            missing_apis=missing_apis,
+            used_fake_api=used_fake_api,
+            on_event=on_event,
         )
 
         agents_agree = True
@@ -931,7 +945,7 @@ class MultiAgentConsensus:
                 answer=answer,
                 code=code,
                 self_tests=None,
-                exec_result=None,
+                exec_result=exec_result,
                 abstained=abstained,
             )
             critic_resp = await self.critic_client.generate(
@@ -998,7 +1012,7 @@ class MultiAgentConsensus:
             answer=answer,
             code=code,
             self_tests=None,
-            exec_result=None,
+            exec_result=exec_result,
             api_results=api_results,
             claims=claims,
             disagreements=disagreements,
@@ -1066,13 +1080,6 @@ class MultiAgentConsensus:
             status="done",
             ms=r1_ms,
             detail="Agents agreed" if agree else "Agents disagreed",
-        )
-        await _emit_step(
-            on_event,
-            node="sandbox",
-            label="Sandbox",
-            status="skipped",
-            detail="Q&A mode (no sandbox execution)",
         )
 
         untested_areas = _merge_unique(unt_a, unt_b)
@@ -1161,12 +1168,20 @@ class MultiAgentConsensus:
                 facts = "; ".join(r.detail for r in missing_apis)
                 answer = f"{answer}\n\n[Runtime inspection] {facts}"
 
+        exec_result = await self._maybe_run_qa_sandbox(
+            code=code,
+            abstained=abstained,
+            missing_apis=missing_apis,
+            used_fake_api=used_fake_final,
+            on_event=on_event,
+        )
+
         return await self._finalize_with_events(
             on_event=on_event,
             answer=answer,
             code=code,
             self_tests=None,
-            exec_result=None,
+            exec_result=exec_result,
             api_results=api_results,
             claims=claims,
             disagreements=disagreements,
@@ -1176,6 +1191,59 @@ class MultiAgentConsensus:
             raw_confidences=raw_confidences,
             usages=usages,
         )
+
+    async def _maybe_run_qa_sandbox(
+        self,
+        *,
+        code: str | None,
+        abstained: bool,
+        missing_apis: list[ApiCheckResult],
+        used_fake_api: bool,
+        on_event: EventCallback | None,
+    ) -> ExecutionResult | None:
+        if (
+            code
+            and not abstained
+            and not missing_apis
+            and not used_fake_api
+            and _parses_cleanly(code)
+        ):
+            await _emit_step(
+                on_event,
+                node="sandbox",
+                label="Sandbox",
+                status="running",
+                detail="Running Python snippet in sandbox",
+            )
+            t_sb = time.perf_counter()
+            exec_result = await run_python_sandbox_async(
+                code,
+                "",
+                timeout_seconds=self.sandbox_timeout,
+            )
+            sb_ms = (time.perf_counter() - t_sb) * 1000.0
+            await _emit_step(
+                on_event,
+                node="sandbox",
+                label="Sandbox",
+                status="done" if exec_result.passed else "failed",
+                ms=sb_ms,
+                detail=(
+                    "Code snippet executed cleanly"
+                    if exec_result.passed
+                    else f"Failed (exit={exec_result.exit_code})"
+                ),
+            )
+            return exec_result
+
+        await _emit_step(
+            on_event,
+            node="sandbox",
+            label="Sandbox",
+            status="skipped",
+            detail="Q&A mode (no runnable code)",
+        )
+        return None
 
     async def _finalize_with_events(
         self,

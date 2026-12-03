@@ -4,6 +4,7 @@ import asyncio
 import json
 
 from verified_ai.agents import MultiAgentConsensus, calibrate_confidence
+from verified_ai.agents.consensus import extract_code_and_tests
 from verified_ai.eval import Difficulty, EvalCase, EvalCategory, Language, score_case
 from verified_ai.llm import LLMResponse, Message
 from verified_ai.schemas import ConfidenceLevel, UsageMetrics, VerificationMode
@@ -415,3 +416,54 @@ def test_deep_coding_debate_diversifies_agent_b_when_using_same_model() -> None:
     asyncio.run(consensus_diff.run("Write a Python function `add(a, b)`"))
     assert m_a.calls[0][0][0].content == m_b.calls[0][0][0].content
     assert m_a.calls[0][1] == 0.0 and m_b.calls[0][1] == 0.0
+
+
+def test_natural_coding_prompts_and_unclosed_fences_execute_sandbox() -> None:
+    """Natural Vietnamese/English coding prompts and unclosed fences must run in sandbox."""
+    unclosed_code = "```python\ndef fact(n: int) -> int:\n    return 1 if n <= 1 else n * fact(n - 1)\nassert fact(4) == 24"
+    extracted_code, _ = extract_code_and_tests(unclosed_code)
+    assert extracted_code is not None and "def fact" in extracted_code
+
+    sol = (
+        "```python\n"
+        "def fact(n: int) -> int:\n"
+        "    return 1 if n <= 1 else n * fact(n - 1)\n"
+        "```\n\n"
+        "```tests\n"
+        "assert fact(0) == 1\n"
+        "assert fact(5) == 120\n"
+        "```"
+    )
+    for prompt in (
+        "Viết đoạn code Python tính giai thừa",
+        "Tạo hàm kiểm tra số nguyên tố",
+        "Write a function to reverse a string",
+    ):
+        agent = MultiAgentConsensus(
+            _QueuedFakeClient([sol], expect_json_mode=False),
+            mode=VerificationMode.FAST,
+        )
+        resp = asyncio.run(agent.run(prompt))
+        assert resp.execution_result is not None
+        assert resp.execution_result.passed is True
+
+
+def test_qa_response_with_runnable_code_executes_sandbox() -> None:
+    """Q&A answers that include runnable Python code must also execute in the sandbox."""
+    qa_json = json.dumps(
+        {
+            "answer": "Here is a working snippet.",
+            "code": "x = 2 + 3\nassert x == 5",
+            "abstained": False,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    agent = MultiAgentConsensus(
+        _QueuedFakeClient([qa_json], expect_json_mode=True),
+        mode=VerificationMode.FAST,
+    )
+    resp = asyncio.run(agent.run("Explain Python integer addition briefly"))
+    assert resp.execution_result is not None
+    assert resp.execution_result.passed is True
+    assert any(c.source == "sandbox:subprocess" for c in resp.claims)

@@ -24,7 +24,7 @@ _GENERATE_LOCK = threading.Lock()
 try:
     import spaces as _hf_spaces
 
-    _GPU_DECORATOR: Callable[[Callable[..., Any]], Callable[..., Any]] = _hf_spaces.GPU(duration=60)
+    _GPU_DECORATOR: Callable[[Callable[..., Any]], Callable[..., Any]] = _hf_spaces.GPU(duration=25)
 except Exception:  # noqa: BLE001
 
     def _GPU_DECORATOR(fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -182,8 +182,8 @@ class HuggingFaceLocalClient:
         self,
         model: str = DEFAULT_HF_LOCAL_MODEL,
         *,
-        default_max_new_tokens: int = 384,
-        max_new_tokens_cap: int = 512,
+        default_max_new_tokens: int = 512,
+        max_new_tokens_cap: int = 768,
         model_loader: Callable[[str], tuple[Any, Any]] | None = None,
     ) -> None:
         self.model = model

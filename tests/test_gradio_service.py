@@ -8,11 +8,19 @@ import httpx
 
 from verified_ai.gradio_service import (
     format_steps_html,
+    format_verdict_html,
+    format_verified_response,
     run_compare_pair,
     stream_verified_run,
+    stream_verified_studio,
 )
 from verified_ai.llm import LLMResponse, Message
-from verified_ai.schemas import UsageMetrics
+from verified_ai.schemas import (
+    ConfidenceLevel,
+    ExecutionResult,
+    UsageMetrics,
+    VerifiedResponse,
+)
 
 
 class _FakeHFTok:
@@ -262,3 +270,74 @@ def test_format_steps_html_escapes_untrusted_text_and_streams_pills() -> None:
         )
     )
     assert frames and 'class="cc-step-bar"' in frames[-1][0]
+
+
+def test_zerogpu_quota_error_verdict_html_and_code_dedup() -> None:
+    """ZeroGPU quota errors, verdict cards, and answer deduplication should work cleanly."""
+
+    class _QuotaClient:
+        async def generate(self, *_a: Any, **_kw: Any) -> LLMResponse:
+            raise RuntimeError(
+                "You have exceeded your ZeroGPU runs limit. Authenticate with a Hugging Face token."
+            )
+
+    frames_quota = asyncio.run(
+        _collect_stream(
+            prompt="Viết đoạn code Python",
+            provider="hf_local",
+            hf_loader=lambda _m: (_FakeHFTok(), _FakeHFModel()),
+            cloud_client_factory=None,
+        )
+    )
+    assert frames_quota
+
+    # Force _QuotaClient directly via BYOK factory hook
+    frames_err = asyncio.run(
+        _collect_stream(
+            prompt="Hello",
+            provider="groq",
+            api_key="dummy-key",
+            cloud_client_factory=lambda *_a: _QuotaClient(),
+        )
+    )
+    assert "Hết lượt ZeroGPU" in frames_err[-1][1]
+    assert "Lỗi máy chủ nội bộ" not in frames_err[-1][1]
+
+    sample_resp = VerifiedResponse(
+        answer="```python\ndef ok():\n    return 1\n```\n\nHàm trả về 1.",
+        code="def ok():\n    return 1",
+        confidence=ConfidenceLevel.VERIFIED,
+        confidence_score=0.85,
+        execution_result=ExecutionResult(passed=True, exit_code=0, duration_ms=18.2),
+        total_latency_ms=1250.0,
+        usage=[UsageMetrics(model="qwen<xss>", prompt_tokens=5, completion_tokens=5)],
+    )
+    verdict = format_verdict_html(sample_resp)
+    assert "Đã kiểm chứng · 85%" in verdict
+    assert "PASS · 18ms" in verdict
+    assert "1.25s" in verdict
+    assert "<xss>" not in verdict and "&lt;xss&gt;" in verdict
+
+    answer_md, code_str, evidence_md = format_verified_response(sample_resp)
+    assert "def ok():" in code_str
+    assert "```python" not in answer_md
+    assert "Hàm trả về 1." in answer_md
+    assert "PASS" in evidence_md
+
+    async def _collect_studio() -> list[tuple[str, str, str, str, str]]:
+        tok = _FakeHFTok()
+        mdl = _FakeHFModel()
+        out: list[tuple[str, str, str, str, str]] = []
+        async for item in stream_verified_studio(
+            prompt="Viết đoạn code cộng 2 số",
+            mode="standard",
+            provider="hf_local",
+            model="Qwen/Qwen2.5-Coder-1.5B-Instruct",
+            hf_loader=lambda _m: (tok, mdl),
+        ):
+            out.append(item)
+        return out
+
+    studio_frames = asyncio.run(_collect_studio())
+    assert studio_frames and "cc-verdict-bar" in studio_frames[-1][1]
+    assert "PASS" in studio_frames[-1][1]

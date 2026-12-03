@@ -7,6 +7,7 @@ import html
 import inspect
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -57,6 +58,16 @@ _CONFIDENCE_BADGES: dict[ConfidenceLevel, str] = {
     ConfidenceLevel.PARTIAL: "⚠️ PARTIAL",
     ConfidenceLevel.UNVERIFIED: "🛑 UNVERIFIED",
 }
+
+_CONFIDENCE_VI_LABELS: dict[ConfidenceLevel, tuple[str, str]] = {
+    ConfidenceLevel.VERIFIED: ("Đã kiểm chứng", "ok"),
+    ConfidenceLevel.PARTIAL: ("Cần xem lại", "warn"),
+    ConfidenceLevel.UNVERIFIED: ("Chưa đáng tin", "bad"),
+}
+
+_FENCED_STRIP_RE = re.compile(
+    r"```(?:[A-Za-z0-9_-]*)\s*\n.*?(?:```|\Z)", re.DOTALL
+)
 
 
 def load_default_calibrator() -> LearnedCalibrator | None:
@@ -202,6 +213,70 @@ def format_steps_html(steps: list[dict[str, Any]]) -> str:
     return f'<div class="cc-step-bar">{"".join(pills)}</div>'
 
 
+def format_verdict_html(resp: VerifiedResponse) -> str:
+    """Render a compact, XSS-safe 3-card verdict strip for first-time clarity."""
+    conf_label, conf_tone = _CONFIDENCE_VI_LABELS.get(
+        resp.confidence, (str(resp.confidence.value).upper(), "muted")
+    )
+    pct = round(resp.confidence_score * 100)
+    conf_value = html.escape(f"{conf_label} · {pct}%", quote=True)
+
+    if resp.execution_result is not None:
+        ex = resp.execution_result
+        if ex.passed:
+            sb_tone = "ok"
+            sb_value = html.escape(f"PASS · {ex.duration_ms:.0f}ms", quote=True)
+        else:
+            sb_tone = "bad"
+            sb_value = html.escape(f"FAIL (exit {ex.exit_code})", quote=True)
+    else:
+        sb_tone = "muted"
+        sb_value = "Không có code chạy thử"
+
+    latency_val = (
+        f"{resp.total_latency_ms / 1000.0:.2f}s"
+        if resp.total_latency_ms is not None
+        else "—"
+    )
+    models_used = list(dict.fromkeys(u.model for u in resp.usage if u.model))
+    model_short = html.escape(", ".join(models_used) or "N/A", quote=True)
+
+    return (
+        '<div class="cc-verdict-bar">'
+        f'<div class="cc-verdict-card cc-verdict-{conf_tone}">'
+        '<span class="cc-verdict-k">Độ tin cậy</span>'
+        f'<span class="cc-verdict-v">{conf_value}</span>'
+        "</div>"
+        f'<div class="cc-verdict-card cc-verdict-{sb_tone}">'
+        '<span class="cc-verdict-k">Sandbox Python</span>'
+        f'<span class="cc-verdict-v">{sb_value}</span>'
+        "</div>"
+        '<div class="cc-verdict-card cc-verdict-muted">'
+        '<span class="cc-verdict-k">Thời gian · Model</span>'
+        f'<span class="cc-verdict-v">{html.escape(latency_val, quote=True)}</span>'
+        f'<span class="cc-verdict-sub">{model_short}</span>'
+        "</div>"
+        "</div>"
+    )
+
+
+def _clean_answer_prose(answer: str, extracted_code: str | None) -> str:
+    text = answer.strip()
+    if not text:
+        return "_Không có nội dung trả lời._"
+    if extracted_code:
+        stripped = _FENCED_STRIP_RE.sub("", text).strip()
+        # Collapse extra blank lines left after removing fenced blocks
+        stripped = re.sub(r"\n{3,}", "\n\n", stripped).strip()
+        if stripped:
+            return stripped
+        return (
+            "Mã Python và bộ kiểm tra (`assert`) đã được tách sang khung **Mã Python đã kiểm chứng** "
+            "và chạy thực tế trong Sandbox."
+        )
+    return text
+
+
 def format_verified_response(resp: VerifiedResponse) -> tuple[str, str, str]:
     """Format a `VerifiedResponse` into `(answer_md, code_str, evidence_md)`."""
     badge = _CONFIDENCE_BADGES.get(resp.confidence, str(resp.confidence.value).upper())
@@ -220,7 +295,7 @@ def format_verified_response(resp: VerifiedResponse) -> tuple[str, str, str]:
         f"**Độ trễ:** `{latency_str}`"
         f"{summary_line}\n---\n\n"
     )
-    answer_text = resp.answer.strip() if resp.answer else "_Không có nội dung trả lời._"
+    answer_text = _clean_answer_prose(resp.answer or "", resp.code)
     answer_md = header + answer_text
 
     code_str = resp.code or ""
@@ -228,17 +303,17 @@ def format_verified_response(resp: VerifiedResponse) -> tuple[str, str, str]:
     ev_parts: list[str] = []
     if resp.execution_result is not None:
         ex = resp.execution_result
-        sb_icon = "✅ PASS" if ex.passed else f"❌ FAIL (exit={ex.exit_code})"
+        sb_icon = "✅ PASS (Chạy thành công)" if ex.passed else f"❌ FAIL (exit={ex.exit_code})"
         ev_parts.append(f"#### Sandbox Python (`{ex.duration_ms:.1f} ms`): {sb_icon}")
         if ex.stdout.strip():
-            ev_parts.append(f"**stdout:**\n```text\n{ex.stdout.strip()}\n```")
+            ev_parts.append(f"**Kết quả in ra (stdout):**\n```text\n{ex.stdout.strip()}\n```")
         if ex.stderr.strip():
-            ev_parts.append(f"**stderr:**\n```text\n{ex.stderr.strip()}\n```")
+            ev_parts.append(f"**Lỗi / Traceback (stderr):**\n```text\n{ex.stderr.strip()}\n```")
     else:
-        ev_parts.append("#### Sandbox Python: ⏭️ Không có code thực thi")
+        ev_parts.append("#### Sandbox Python: ⏭️ Không có đoạn code Python khả thi để thực thi")
 
     if resp.claims:
-        ev_parts.append("\n#### Kiểm chứng API & Nguồn (`api_inspector` / `claims`)")
+        ev_parts.append("\n#### Kiểm chứng API & Bằng chứng (`api_inspector` / `claims`)")
         for claim in resp.claims:
             status_val = claim.status.value
             c_icon = "✅" if status_val == "verified" else "⚠️" if status_val == "unverified" else "❌"
@@ -286,6 +361,18 @@ def _format_user_error(exc: Exception, *, provider: str, api_key: str) -> str:
         logger.warning("Gradio network error (provider=%s): %s", provider, scrubbed)
         return "❌ **Lỗi kết nối tới dịch vụ LLM. Vui lòng kiểm tra cấu hình hoặc thử lại sau.**"
 
+    raw_lower = str(exc).lower()
+    if any(k in raw_lower for k in ("zerogpu", "gpu quota", "runs limit")):
+        logger.warning("ZeroGPU quota exceeded (provider=%s): %s", provider, exc)
+        return (
+            "⏳ **Hết lượt ZeroGPU miễn phí cho phiên hiện tại.**\n\n"
+            "Để chạy tiếp ngay:\n"
+            "1. Mở app trực tiếp tại trang Space **https://huggingface.co/spaces/pham121/calibrated-consensus** "
+            "và đăng nhập tài khoản Hugging Face để nhận quota miễn phí hàng ngày.\n"
+            "2. Hoặc mở **Cài đặt mô hình & BYOK**, chọn **OpenRouter / Groq / Google Gemini** "
+            "và dán API Key miễn phí của bạn."
+        )
+
     error_id = uuid.uuid4().hex[:8]
     logger.exception(
         "Gradio unhandled error [%s] (provider=%s): %s",
@@ -323,7 +410,7 @@ def _build_consensus_runner(
     )
 
 
-async def stream_verified_run(
+async def _run_stream_core(
     *,
     prompt: str,
     mode: Literal["auto", "baseline", "fast", "standard", "deep"] = "standard",
@@ -337,15 +424,15 @@ async def stream_verified_run(
     hf_loader: HFLoader | None = None,
     cloud_client_factory: CloudClientFactory | None = None,
     steps_format: Literal["markdown", "html"] = "markdown",
-) -> AsyncIterator[tuple[str, str, str, str]]:
-    """Run Baseline or MultiAgentConsensus and yield `(steps, answer_md, code, evidence_md)`."""
+) -> AsyncIterator[tuple[str, str, str, str, str]]:
+    """Core async generator yielding `(steps, verdict_html, answer_md, code, evidence_md)`."""
     render_steps = format_steps_html if steps_format == "html" else format_steps_markdown
     cleaned_prompt = prompt.strip()
     if not cleaned_prompt:
-        yield ("", "⚠️ **Vui lòng nhập câu hỏi hoặc yêu cầu viết hàm Python.**", "", "")
+        yield ("", "", "⚠️ **Vui lòng nhập câu hỏi hoặc yêu cầu viết hàm Python.**", "", "")
         return
     if len(cleaned_prompt) > _MAX_PROMPT_CHARS:
-        yield ("", f"⚠️ **Prompt vượt quá giới hạn {_MAX_PROMPT_CHARS} ký tự.**", "", "")
+        yield ("", "", f"⚠️ **Prompt vượt quá giới hạn {_MAX_PROMPT_CHARS} ký tự.**", "", "")
         return
 
     try:
@@ -357,7 +444,7 @@ async def stream_verified_run(
             cloud_client_factory=cloud_client_factory,
         )
     except ValueError as exc:
-        yield ("", _format_user_error(exc, provider=provider, api_key=api_key), "", "")
+        yield ("", "", _format_user_error(exc, provider=provider, api_key=api_key), "", "")
         return
 
     preset = GRADIO_PROVIDER_PRESETS.get(provider, {})
@@ -434,6 +521,7 @@ async def stream_verified_run(
                 ordered_steps.append(event)
             yield (
                 render_steps(ordered_steps),
+                "",
                 "⏳ *Đang xử lý kiểm chứng...*",
                 "",
                 "",
@@ -451,6 +539,7 @@ async def stream_verified_run(
     if err is not None:
         yield (
             steps_out,
+            "",
             _format_user_error(err, provider=provider, api_key=api_key),
             "",
             "",
@@ -459,11 +548,77 @@ async def stream_verified_run(
 
     res = outcome["result"]
     if res is None:
-        yield (steps_out, "❌ **Không nhận được kết quả từ hệ thống.**", "", "")
+        yield (steps_out, "", "❌ **Không nhận được kết quả từ hệ thống.**", "", "")
         return
 
+    verdict_html = format_verdict_html(res)
     answer_md, code_str, evidence_md = format_verified_response(res)
-    yield (steps_out, answer_md, code_str, evidence_md)
+    yield (steps_out, verdict_html, answer_md, code_str, evidence_md)
+
+
+async def stream_verified_run(
+    *,
+    prompt: str,
+    mode: Literal["auto", "baseline", "fast", "standard", "deep"] = "standard",
+    provider: GradioProviderName = "hf_local",
+    model: str = DEFAULT_HF_LOCAL_MODEL,
+    critic_model: str | None = None,
+    api_key: str = "",
+    api_base_url: str | None = None,
+    sandbox_timeout: float = 8.0,
+    calibrator: LearnedCalibrator | None = None,
+    hf_loader: HFLoader | None = None,
+    cloud_client_factory: CloudClientFactory | None = None,
+    steps_format: Literal["markdown", "html"] = "markdown",
+) -> AsyncIterator[tuple[str, str, str, str]]:
+    """Run Baseline or MultiAgentConsensus and yield `(steps, answer_md, code, evidence_md)`."""
+    async for steps_out, _verdict, answer_md, code_str, evidence_md in _run_stream_core(
+        prompt=prompt,
+        mode=mode,
+        provider=provider,
+        model=model,
+        critic_model=critic_model,
+        api_key=api_key,
+        api_base_url=api_base_url,
+        sandbox_timeout=sandbox_timeout,
+        calibrator=calibrator,
+        hf_loader=hf_loader,
+        cloud_client_factory=cloud_client_factory,
+        steps_format=steps_format,
+    ):
+        yield (steps_out, answer_md, code_str, evidence_md)
+
+
+async def stream_verified_studio(
+    *,
+    prompt: str,
+    mode: Literal["auto", "baseline", "fast", "standard", "deep"] = "standard",
+    provider: GradioProviderName = "hf_local",
+    model: str = DEFAULT_HF_LOCAL_MODEL,
+    critic_model: str | None = None,
+    api_key: str = "",
+    api_base_url: str | None = None,
+    sandbox_timeout: float = 8.0,
+    calibrator: LearnedCalibrator | None = None,
+    hf_loader: HFLoader | None = None,
+    cloud_client_factory: CloudClientFactory | None = None,
+) -> AsyncIterator[tuple[str, str, str, str, str]]:
+    """Yield `(steps_html, verdict_html, answer_md, code, evidence_md)` for the Studio UI."""
+    async for item in _run_stream_core(
+        prompt=prompt,
+        mode=mode,
+        provider=provider,
+        model=model,
+        critic_model=critic_model,
+        api_key=api_key,
+        api_base_url=api_base_url,
+        sandbox_timeout=sandbox_timeout,
+        calibrator=calibrator,
+        hf_loader=hf_loader,
+        cloud_client_factory=cloud_client_factory,
+        steps_format="html",
+    ):
+        yield item
 
 
 async def run_compare_pair(
