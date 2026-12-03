@@ -9,7 +9,7 @@ import uuid
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -745,7 +745,7 @@ def create_app(
                         chunk = await asyncio.wait_for(
                             queue.get(), timeout=_HEARTBEAT_INTERVAL_SECONDS
                         )
-                    except TimeoutError:
+                    except (TimeoutError, asyncio.TimeoutError):  # noqa: UP041
                         if await request.is_disconnected():
                             break
                         yield ": keep-alive\n\n"
@@ -811,7 +811,7 @@ def create_app(
         _enforce_rate_limit(request)
         resolved_feedback_path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
-            "timestamp": datetime.now(UTC).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
             "prompt": req.prompt,
             "mode": req.mode,
             "model": req.model,

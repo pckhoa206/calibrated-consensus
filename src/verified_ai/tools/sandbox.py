@@ -203,7 +203,7 @@ async def run_python_sandbox_async(
             stdout_b, stderr_b = await asyncio.wait_for(
                 proc.communicate(), timeout=timeout_seconds
             )
-        except TimeoutError:
+        except (TimeoutError, asyncio.TimeoutError):  # noqa: UP041
             with suppress(ProcessLookupError):
                 proc.kill()
             await proc.wait()

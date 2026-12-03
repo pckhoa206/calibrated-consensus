@@ -2,7 +2,7 @@
 
 import argparse
 import asyncio
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -88,7 +88,7 @@ async def run_benchmark(
         run_name=run_name,
         model=model,
         dataset_version=dataset.version,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=datetime.now(timezone.utc).isoformat(),  # noqa: UP017
         summary=summary,
         records=list(records),
     )
@@ -99,7 +99,7 @@ def save_report(report: BenchmarkReport, output_dir: Path | str = DEFAULT_RESULT
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_model = report.model.replace(":", "_").replace("/", "_")
-    timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")  # noqa: UP017
     out_path = out_dir / f"{report.run_name}_{safe_model}_{timestamp}.json"
     out_path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     return out_path
