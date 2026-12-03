@@ -43,6 +43,15 @@ Output exactly two fenced blocks:
 <3 to 5 self-contained assert statements testing normal and edge cases>
 ```"""
 
+_CODING_GENERATOR_DEFENSIVE_PROMPT = """You are Agent B (Defensive Python Coder & Adversarial Tester). Independently solve the task with an alternative clean implementation focused on edge-case invariants (empty inputs, boundary values, duplicates, zero/negative numbers, non-mutation of inputs) and write adversarial tests designed to catch subtle bugs.
+Output exactly two fenced blocks:
+1. ```python
+<complete function implementation>
+```
+2. ```tests
+<3 to 5 self-contained adversarial assert statements testing normal, boundary, and tricky edge cases>
+```"""
+
 _CODING_CRITIC_PROMPT = """You are Agent 2 (Python Code Reviewer). Audit Agent 1's code against the prompt and sandbox output. Check off-by-one errors, input mutation, empty inputs, and edge cases.
 Respond starting with these 3 lines:
 AGREES: yes or no
@@ -583,6 +592,14 @@ class MultiAgentConsensus:
             usages=usages,
         )
 
+    def _uses_same_debate_model(self) -> bool:
+        """Return True when Agent A and Agent B share the same client or model name."""
+        if self.generator_client is self.critic_client:
+            return True
+        gen_model = getattr(self.generator_client, "model", None)
+        critic_model = getattr(self.critic_client, "model", None)
+        return gen_model is not None and gen_model == critic_model
+
     async def _run_coding_debate(
         self,
         prompt: str,
@@ -599,16 +616,25 @@ class MultiAgentConsensus:
             detail="Running Agent A & Agent B in parallel",
         )
         t_r1 = time.perf_counter()
-        msgs = [
+        msgs_a = [
             Message(role="system", content=_CODING_GENERATOR_PROMPT),
             Message(role="user", content=prompt),
         ]
+        if self._uses_same_debate_model():
+            msgs_b = [
+                Message(role="system", content=_CODING_GENERATOR_DEFENSIVE_PROMPT),
+                Message(role="user", content=prompt),
+            ]
+            temp_b = max(self.temperature, 0.35)
+        else:
+            msgs_b = msgs_a
+            temp_b = self.temperature
         gen_a_resp, gen_b_resp = await asyncio.gather(
             self.generator_client.generate(
-                msgs, temperature=self.temperature, json_mode=False, max_tokens=768
+                msgs_a, temperature=self.temperature, json_mode=False, max_tokens=768
             ),
             self.critic_client.generate(
-                msgs, temperature=self.temperature, json_mode=False, max_tokens=768
+                msgs_b, temperature=temp_b, json_mode=False, max_tokens=768
             ),
         )
         usages: list[UsageMetrics] = [gen_a_resp.usage, gen_b_resp.usage]

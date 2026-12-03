@@ -2,7 +2,7 @@
 
 Hệ thống trợ lý AI đa agent tự kiểm chứng dành cho **lập trình viên Python**, được thiết kế để giảm bịa thông tin (*hallucination*), hiệu chuẩn độ tin cậy (*calibration / ECE*), và hiển thị rõ nguồn kiểm chứng cũng như điểm bất đồng giữa các agent.
 
-Tài liệu phạm vi phiên bản đầu: [docs/01_mvp_scope.md](docs/01_mvp_scope.md) · Bài tổng kết kỹ thuật & bài học thực nghiệm: [docs/case_study.md](docs/case_study.md).
+Tài liệu phạm vi phiên bản đầu: [docs/01_mvp_scope.md](docs/01_mvp_scope.md) · Bài tổng kết kỹ thuật & bài học thực nghiệm: [docs/case_study.md](docs/case_study.md) · Hướng dẫn triển khai Docker (HF Spaces / Render): [docs/DEPLOY_HF_SPACES.md](docs/DEPLOY_HF_SPACES.md).
 
 ---
 
@@ -127,6 +127,16 @@ Kết quả thực nghiệm trên Kaggle GPU (`qwen2.5:3b + gemma3:4b`, chế đ
 - **Tập Kiểm thử 32 câu (`python_dev_v1.json`, Zero-shot):** Accuracy **`84.4%`** · `Hallucination = 0.0%` · Rule ECE `0.1766` → **Learned ECE `0.0657`** · Brier `0.1962` → **`0.1277`**
 
 Bộ trọng số đã lưu sẵn tại [data/models/calibrator_v1.json](data/models/calibrator_v1.json). Để bật cho Web Studio hoặc CLI, đặt `CALIBRATOR_PATH=data/models/calibrator_v1.json` trong `.env` (hoặc truyền `--calibrator data/models/calibrator_v1.json` cho benchmark CLI). Có thể chạy lại quá trình huấn luyện bằng [notebooks/kaggle_train_calibrator.ipynb](notebooks/kaggle_train_calibrator.ipynb).
+
+### 6. Triển khai công khai qua Hybrid Docker (Hugging Face Spaces Free & Render)
+Dự án hỗ trợ triển khai một chạm bằng [Dockerfile](Dockerfile) + [docker/entrypoint.sh](docker/entrypoint.sh) (chi tiết tại **[docs/DEPLOY_HF_SPACES.md](docs/DEPLOY_HF_SPACES.md)**):
+- **Hybrid Mode (Built-in Ollama + BYOK Cloud LLM):** Tự động mở cổng `7860` ngay lập tức và tải nền `qwen2.5:1.5b` + `llama3.2:1b` (miễn phí, zero-setup trên HF Spaces CPU Basic 2 vCPU / 16 GB RAM), đồng thời hỗ trợ **BYOK** trực tiếp trên UI cho **OpenRouter / Groq / Google Gemini / Custom OpenAI-Compatible** (API key chỉ lưu tạm trong `sessionStorage` trình duyệt, gửi qua `X-LLM-API-Key`, server không lưu trữ). Có thể đặt `DISABLE_BUILTIN_OLLAMA=1` để chạy gọn nhẹ ở chế độ BYOK-only trên Render Free (512 MB RAM).
+- **Sandbox Hardening & An toàn đa người dùng:** Container chạy với non-root `uid=1000`, giới hạn đồng thời/hàng đợi và per-IP rate limit (`RATE_LIMIT_PER_MINUTE=20`); Python sandbox chạy với `python -I`, **làm sạch biến môi trường (`sanitized env`)** ngăn rò rỉ secret của server, và áp dụng POSIX `rlimit` (`RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_AS` trên Linux).
+
+```bash
+docker build -t calibrated-consensus:latest .
+docker run --rm -p 7860:7860 calibrated-consensus:latest
+```
 
 ---
 

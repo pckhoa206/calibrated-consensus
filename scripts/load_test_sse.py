@@ -135,6 +135,7 @@ def _start_server(
         feedback_path=feedback_path,
         max_concurrent_requests=max_concurrent,
         max_queued_requests=max_queued,
+        rate_limit_per_minute=0,
     )
     config = uvicorn.Config(
         app,

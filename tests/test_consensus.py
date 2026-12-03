@@ -337,3 +337,81 @@ def test_deep_qa_debate_triggers_referee_on_disagreement_and_preserves_disagreem
     ]
     assert resp.confidence == ConfidenceLevel.VERIFIED
     assert resp.confidence_score == 0.85
+
+
+def test_deep_coding_debate_diversifies_agent_b_when_using_same_model() -> None:
+    """Single-model DEEP coding debate must give Agent B defensive prompt + higher temperature."""
+
+    class _RecordingClient:
+        def __init__(self, model: str, responses: list[str]) -> None:
+            self.model = model
+            self._responses = list(responses)
+            self.calls: list[tuple[list[Message], float]] = []
+
+        async def generate(
+            self,
+            messages: list[Message],
+            *,
+            temperature: float = 0.0,
+            json_mode: bool = False,
+            max_tokens: int | None = None,
+        ) -> LLMResponse:
+            del json_mode, max_tokens
+            idx = len(self.calls)
+            self.calls.append((messages, temperature))
+            return LLMResponse(
+                content=self._responses[idx],
+                usage=UsageMetrics(
+                    model=self.model,
+                    prompt_tokens=30,
+                    completion_tokens=15,
+                    latency_ms=50.0,
+                    estimated_cost_usd=0.0,
+                ),
+                finish_reason="stop",
+            )
+
+    sol = (
+        "```python\n"
+        "def add(a: int, b: int) -> int:\n"
+        "    return a + b\n"
+        "```\n\n"
+        "```tests\n"
+        "assert add(1, 2) == 3\n"
+        "```"
+    )
+
+    # Case 1: same client instance for both Agent A and Agent B.
+    shared = _RecordingClient("gpt-4o-mini", [sol, sol])
+    consensus_same_instance = MultiAgentConsensus(
+        shared, shared, mode=VerificationMode.DEEP, temperature=0.0
+    )
+    resp_same = asyncio.run(consensus_same_instance.run("Write a Python function `add(a, b)`"))
+    assert resp_same.confidence == ConfidenceLevel.VERIFIED
+    assert len(shared.calls) == 2
+    sys_prompts = [msgs[0].content for msgs, _ in shared.calls]
+    temps = [temp for _, temp in shared.calls]
+    assert sys_prompts[0] != sys_prompts[1]
+    assert any("adversarial" in sp.lower() for sp in sys_prompts)
+    assert min(temps) == 0.0 and max(temps) >= 0.35
+
+    # Case 2: two separate instances with the same `.model` name.
+    c_a = _RecordingClient("gpt-4o-mini", [sol])
+    c_b = _RecordingClient("gpt-4o-mini", [sol])
+    consensus_same_name = MultiAgentConsensus(
+        c_a, c_b, mode=VerificationMode.DEEP, temperature=0.1
+    )
+    asyncio.run(consensus_same_name.run("Write a Python function `add(a, b)`"))
+    assert c_a.calls[0][0][0].content != c_b.calls[0][0][0].content
+    assert c_a.calls[0][1] == 0.1
+    assert c_b.calls[0][1] == 0.35
+
+    # Case 3: two distinct models keep identical system prompt & base temperature.
+    m_a = _RecordingClient("qwen2.5:3b", [sol])
+    m_b = _RecordingClient("gemma3:4b", [sol])
+    consensus_diff = MultiAgentConsensus(
+        m_a, m_b, mode=VerificationMode.DEEP, temperature=0.0
+    )
+    asyncio.run(consensus_diff.run("Write a Python function `add(a, b)`"))
+    assert m_a.calls[0][0][0].content == m_b.calls[0][0][0].content
+    assert m_a.calls[0][1] == 0.0 and m_b.calls[0][1] == 0.0

@@ -2,6 +2,7 @@
 
 from verified_ai.llm.base import LLMClient, LLMResponse, Message, MessageRole
 from verified_ai.llm.ollama import OllamaClient
+from verified_ai.llm.openai_compat import OpenAICompatibleClient
 
 __all__ = [
     "LLMClient",
@@ -9,4 +10,5 @@ __all__ = [
     "Message",
     "MessageRole",
     "OllamaClient",
+    "OpenAICompatibleClient",
 ]

@@ -131,3 +131,42 @@ def test_sandbox_async_cancellation_kills_child_promptly() -> None:
             await task
 
     asyncio.run(_run())
+
+
+def test_sandbox_sanitizes_host_environment_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Untrusted sandbox code must NOT see host env vars like GEMINI_API_KEY."""
+    monkeypatch.setenv("GEMINI_API_KEY", "super-secret-gemini-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "super-secret-openrouter-key")
+
+    probe = (
+        "import os\n"
+        "assert 'GEMINI_API_KEY' not in os.environ\n"
+        "assert 'OPENROUTER_API_KEY' not in os.environ\n"
+        "assert os.environ.get('PYTHONNOUSERSITE') == '1'\n"
+        "assert os.environ.get('PYTHONDONTWRITEBYTECODE') == '1'\n"
+        "print('env-clean')\n"
+    )
+
+    sync_res = run_python_sandbox(probe, timeout_seconds=5.0, memory_limit_mb=256)
+    assert sync_res.passed is True
+    assert "env-clean" in sync_res.stdout
+    assert "super-secret" not in sync_res.stdout
+
+    async_res = asyncio.run(
+        run_python_sandbox_async(
+            probe, timeout_seconds=5.0, memory_limit_mb=256, cpu_limit_seconds=4
+        )
+    )
+    assert async_res.passed is True
+    assert "env-clean" in async_res.stdout
+
+
+def test_sandbox_enforces_file_size_limit_on_posix() -> None:
+    """RLIMIT_FSIZE (16 MiB) should block untrusted code from filling disk."""
+    code = (
+        "with open('big.bin', 'wb') as fp:\n"
+        "    fp.write(b'x' * (24 * 1024 * 1024))\n"
+    )
+    res = run_python_sandbox(code, timeout_seconds=5.0)
+    assert res.passed is False
+    assert res.exit_code != 0

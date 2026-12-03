@@ -301,13 +301,17 @@
     select,
     textarea,
     input[type="text"],
+    input[type="password"],
+    input[type="url"],
     button {
       font: inherit;
       color: inherit;
     }
 
     select,
-    input[type="text"] {
+    input[type="text"],
+    input[type="password"],
+    input[type="url"] {
       inline-size: 100%;
       padding: 8px 10px;
       border-radius: var(--radius-sm);
@@ -319,9 +323,115 @@
 
     select:focus-visible,
     input[type="text"]:focus-visible,
+    input[type="password"]:focus-visible,
+    input[type="url"]:focus-visible,
     button:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
+    }
+
+    :is(input[aria-invalid="true"], input.is-invalid) {
+      border-color: var(--bad-fg);
+      background: var(--bad-bg);
+    }
+
+    .byok-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 10px 11px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+
+    .byok-panel input[type="password"],
+    .byok-panel input[type="text"],
+    .byok-panel input[type="url"] {
+      background: var(--surface);
+    }
+
+    .byok-panel input[aria-invalid="true"],
+    .byok-panel input.is-invalid {
+      background: var(--bad-bg);
+    }
+
+    .input-action-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .input-action-wrap input {
+      flex: 1;
+      min-inline-size: 0;
+    }
+
+    .input-icon-btn {
+      min-inline-size: 34px;
+      min-block-size: 34px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .input-icon-btn:hover {
+      background: var(--surface-3);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .input-icon-btn[aria-pressed="true"] {
+      color: var(--accent);
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    @media (pointer: coarse) {
+      .input-icon-btn {
+        min-inline-size: 40px;
+        min-block-size: 40px;
+      }
+    }
+
+    .field-hint {
+      font-size: 0.72rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .field-hint code {
+      font-family: var(--font-mono);
+      font-size: 0.92em;
+    }
+
+    .field-error {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: var(--bad-bg);
+      border: 1px solid var(--bad-bd);
+      color: var(--bad-fg);
+      font-size: 0.75rem;
+      line-height: 1.4;
+    }
+
+    .byok-panel[hidden],
+    .control-group[hidden],
+    .field-error[hidden],
+    .warmup-banner[hidden],
+    select[hidden],
+    input[hidden],
+    svg[hidden] {
+      display: none;
     }
 
     .mode-hint {
@@ -513,6 +623,76 @@
       padding: 2px 7px;
       border-radius: 999px;
       text-transform: uppercase;
+    }
+
+    .topbar-provider-tag {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .topbar-provider-tag.is-byok {
+      color: var(--ok-fg);
+      background: var(--ok-bg);
+      border-color: var(--ok-bd);
+    }
+
+    /* Non-blocking Built-in Ollama Warmup Banner */
+    .warmup-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 9px 20px;
+      background: var(--warn-bg);
+      border-block-end: 1px solid var(--warn-bd);
+      color: var(--warn-fg);
+      font-size: 0.81rem;
+      line-height: 1.45;
+    }
+
+    .warmup-banner-body {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex: 1;
+      min-inline-size: 220px;
+    }
+
+    .warmup-spinner {
+      inline-size: 14px;
+      block-size: 14px;
+      border-radius: 50%;
+      border: 2px solid var(--warn-bd);
+      border-top-color: var(--warn-fg);
+      flex-shrink: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .warmup-spinner {
+        animation: spin 1s linear infinite;
+      }
+    }
+
+    .warmup-byok-btn {
+      flex-shrink: 0;
+      padding: 5px 11px;
+      font-size: 0.77rem;
+      font-weight: 600;
+      border-color: var(--warn-bd);
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    .warmup-byok-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--surface);
     }
 
     .feed-scroll {
@@ -1157,6 +1337,12 @@
       font-weight: 600;
     }
 
+    .step-chip[data-node="queue"].active {
+      color: var(--warn-fg);
+      background: var(--warn-bg);
+      border-color: var(--warn-bd);
+    }
+
     .step-chip.done {
       color: var(--ok-fg);
       background: var(--ok-bg);
@@ -1351,6 +1537,102 @@
       </div>
 
       <div class="control-group">
+        <label class="control-label" for="providerSelect">Nhà cung cấp (Provider)</label>
+        <select id="providerSelect" name="provider">
+          <option value="ollama">Built-in / Local Ollama</option>
+          <option value="openrouter">OpenRouter (BYOK)</option>
+          <option value="groq">Groq (BYOK)</option>
+          <option value="gemini">Google Gemini (BYOK)</option>
+          <option value="openai_compatible">Custom OpenAI-Compatible (BYOK)</option>
+        </select>
+      </div>
+
+      <div class="byok-panel" id="byok-section" hidden>
+        <div class="control-group">
+          <label class="control-label" for="apiKeyInput">
+            API Key <span aria-hidden="true">*</span>
+          </label>
+          <div class="input-action-wrap">
+            <input
+              type="password"
+              id="apiKeyInput"
+              name="api_key"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              placeholder="Nhập API key..."
+              aria-invalid="false"
+              aria-describedby="api-key-privacy-note"
+            >
+            <button
+              type="button"
+              id="toggle-api-key-btn"
+              class="input-icon-btn"
+              aria-pressed="false"
+              aria-label="Hiện API key"
+              aria-describedby="toggle-api-key-warning"
+              title="Hiện/ẩn API key"
+            >
+              <svg id="icon-eye-show" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+              <svg id="icon-eye-hide" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
+                <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/>
+                <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/>
+                <line x1="2" x2="22" y1="2" y2="22"/>
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="clear-api-key-btn"
+              class="input-icon-btn"
+              aria-label="Xóa API key"
+              title="Xóa API key"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18"/>
+                <path d="m6 6 12 12"/>
+              </svg>
+            </button>
+          </div>
+          <span id="toggle-api-key-warning" class="visually-hidden">
+            Cảnh báo: sẽ hiển thị API key trên màn hình.
+          </span>
+          <div id="api-key-error" class="field-error" hidden>
+            <span role="img" aria-label="Lỗi">⚠</span>
+            <span id="api-key-error-text">Vui lòng nhập API key trước khi gửi yêu cầu BYOK.</span>
+          </div>
+          <div id="api-key-privacy-note" class="field-hint">
+            Chỉ lưu tạm trong <code>sessionStorage</code> trình duyệt, server không lưu.
+          </div>
+        </div>
+
+        <div class="control-group" id="api-base-url-group" hidden>
+          <label class="control-label" for="apiBaseUrlInput">
+            Custom Base URL <span aria-hidden="true">*</span>
+          </label>
+          <input
+            type="url"
+            id="apiBaseUrlInput"
+            name="api_base_url"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="https://api.example.com/v1"
+            aria-invalid="false"
+          >
+          <div id="api-base-url-error" class="field-error" hidden>
+            <span role="img" aria-label="Lỗi">⚠</span>
+            <span id="api-base-url-error-text">Vui lòng nhập Custom Base URL hợp lệ (https://...).</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="control-group">
         <label class="control-label" for="mode-select">Chế độ kiểm chứng</label>
         <select id="mode-select">
           <option value="auto">Auto (Tự chọn Fast / Deep · FR-05)</option>
@@ -1365,17 +1647,41 @@
       </div>
 
       <div class="control-group">
-        <label class="control-label" for="model-a-select">Agent A (Local Generator)</label>
+        <label class="control-label" id="model-a-label" for="model-a-select">Agent A (Local Generator)</label>
         <select id="model-a-select">
-          <option value="qwen2.5:3b">qwen2.5:3b</option>
+          <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
         </select>
+        <input
+          type="text"
+          id="model-a-input"
+          list="model-a-suggestions"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          placeholder="vd: openai/gpt-4o-mini"
+          hidden
+        >
+        <datalist id="model-a-suggestions"></datalist>
       </div>
 
       <div class="control-group" id="model-b-group">
-        <label class="control-label" for="model-b-select">Agent B / Trọng tài (Critic)</label>
+        <label class="control-label" id="model-b-label" for="model-b-select">Agent B / Trọng tài (Critic)</label>
         <select id="model-b-select">
-          <option value="gemma3:4b">gemma3:4b</option>
+          <option value="llama3.2:1b">llama3.2:1b</option>
         </select>
+        <input
+          type="text"
+          id="model-b-input"
+          list="model-b-suggestions"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          placeholder="vd: google/gemini-2.0-flash-001"
+          hidden
+        >
+        <datalist id="model-b-suggestions"></datalist>
       </div>
 
       <label class="toggle-row">
@@ -1402,8 +1708,8 @@
             <option value="dark">Tối (Dark)</option>
           </select>
         </div>
-        <div class="privacy-note">
-          Chạy 100% cục bộ qua Ollama (<code>$0.00</code>). Không gửi dữ liệu ra ngoài và không dùng để huấn luyện.
+        <div class="privacy-note" id="privacy-note">
+          Chạy cục bộ qua Ollama ($0.00). Chế độ BYOK chỉ lưu API key tạm trong sessionStorage trình duyệt.
         </div>
       </div>
     </aside>
@@ -1412,17 +1718,28 @@
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="icon-btn" id="sidebar-toggle-btn" aria-label="Đóng/mở thanh cấu hình" title="Đóng/mở thanh cấu hình">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <rect x="3" y="4" width="18" height="16" rx="2"/>
               <path d="M9 4v16"/>
             </svg>
           </button>
           <div class="topbar-model-badge">
             <span class="topbar-mode-tag" id="topbar-mode-pill">DEEP</span>
-            <span id="topbar-models-label">qwen2.5:3b + gemma3:4b</span>
+            <span class="topbar-provider-tag" id="topbar-provider-pill">Ollama</span>
+            <span id="topbar-models-label">qwen2.5:1.5b + llama3.2:1b</span>
           </div>
         </div>
       </header>
+
+      <div class="warmup-banner" id="warmup-banner" role="status" aria-live="polite" hidden>
+        <div class="warmup-banner-body">
+          <span class="warmup-spinner" aria-hidden="true"></span>
+          <span id="warmup-banner-text">
+            Đang tải sẵn model built-in (1B–1.5B) trên server... Bạn có thể đợi hoặc chuyển sang chế độ BYOK (OpenRouter/Groq/Gemini) để chạy ngay!
+          </span>
+        </div>
+        <button type="button" class="btn warmup-byok-btn" id="warmup-byok-btn">Chuyển sang BYOK</button>
+      </div>
 
       <div class="feed-scroll" id="feed-scroll">
         <section class="feed" id="feed" aria-live="polite">
@@ -1503,6 +1820,92 @@
       unverified: { label: "CHƯA XÁC MINH", cls: "badge-unverified", color: "var(--bad-fg)" }
     };
 
+    const VALID_MODES = new Set(["auto", "deep", "standard", "fast", "baseline"]);
+
+    const DEFAULT_PROVIDERS = [
+      {
+        id: "ollama",
+        label: "Built-in / Local Ollama",
+        shortLabel: "Ollama",
+        requires_api_key: false,
+        base_url: null,
+        default_model: "qwen2.5:1.5b",
+        default_critic: "llama3.2:1b",
+      },
+      {
+        id: "openrouter",
+        label: "OpenRouter (BYOK)",
+        shortLabel: "OpenRouter",
+        requires_api_key: true,
+        base_url: "https://openrouter.ai/api/v1",
+        default_model: "qwen/qwen-2.5-7b-instruct:free",
+        default_critic: "google/gemma-3-4b-it:free",
+      },
+      {
+        id: "groq",
+        label: "Groq (BYOK)",
+        shortLabel: "Groq",
+        requires_api_key: true,
+        base_url: "https://api.groq.com/openai/v1",
+        default_model: "llama-3.1-8b-instant",
+        default_critic: "qwen/qwen3-32b",
+      },
+      {
+        id: "gemini",
+        label: "Google Gemini (BYOK)",
+        shortLabel: "Gemini",
+        requires_api_key: true,
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+        default_model: "gemini-2.5-flash-lite",
+        default_critic: "gemini-2.5-flash",
+      },
+      {
+        id: "openai_compatible",
+        label: "Custom OpenAI-Compatible (BYOK)",
+        shortLabel: "Custom",
+        requires_api_key: true,
+        base_url: "",
+        default_model: "gpt-4o-mini",
+        default_critic: "gpt-4o-mini",
+      },
+    ];
+
+    const PROVIDER_SHORT_LABELS = {
+      ollama: "Ollama",
+      openrouter: "OpenRouter",
+      groq: "Groq",
+      gemini: "Gemini",
+      openai_compatible: "Custom",
+    };
+
+    const PROVIDER_MODEL_SUGGESTIONS = {
+      openrouter: [
+        "qwen/qwen-2.5-7b-instruct:free",
+        "google/gemma-3-4b-it:free",
+        "openai/gpt-4o-mini",
+        "google/gemini-2.0-flash-001",
+      ],
+      groq: [
+        "llama-3.1-8b-instant",
+        "qwen/qwen3-32b",
+        "llama-3.3-70b-versatile",
+        "gemma2-9b-it",
+      ],
+      gemini: [
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+      ],
+      openai_compatible: [
+        "gpt-4o-mini",
+        "gpt-4o",
+      ],
+    };
+
+    const providerCatalog = new Map(DEFAULT_PROVIDERS.map((p) => [p.id, { ...p }]));
+    const providerModelMemory = Object.create(null);
+    const userEditedCloudModels = new Set();
+
     const appShell = document.getElementById("app-shell");
     const sidebarToggleBtn = document.getElementById("sidebar-toggle-btn");
     const sidebarBackdrop = document.getElementById("sidebar-backdrop");
@@ -1514,22 +1917,79 @@
     const formEl = document.getElementById("ask-form");
     const inputEl = document.getElementById("prompt-input");
     const sendBtn = document.getElementById("send-btn");
+    const providerSelect = document.getElementById("providerSelect");
+    const byokSection = document.getElementById("byok-section");
+    const apiKeyInput = document.getElementById("apiKeyInput");
+    const toggleApiKeyBtn = document.getElementById("toggle-api-key-btn");
+    const iconEyeShow = document.getElementById("icon-eye-show");
+    const iconEyeHide = document.getElementById("icon-eye-hide");
+    const clearApiKeyBtn = document.getElementById("clear-api-key-btn");
+    const apiKeyError = document.getElementById("api-key-error");
+    const apiKeyErrorText = document.getElementById("api-key-error-text");
+    const apiBaseUrlGroup = document.getElementById("api-base-url-group");
+    const apiBaseUrlInput = document.getElementById("apiBaseUrlInput");
+    const apiBaseUrlError = document.getElementById("api-base-url-error");
+    const apiBaseUrlErrorText = document.getElementById("api-base-url-error-text");
     const modeSelect = document.getElementById("mode-select");
     const modeHint = document.getElementById("mode-hint");
+    const modelALabel = document.getElementById("model-a-label");
     const modelASelect = document.getElementById("model-a-select");
+    const modelAInput = document.getElementById("model-a-input");
+    const modelASuggestions = document.getElementById("model-a-suggestions");
+    const modelBLabel = document.getElementById("model-b-label");
     const modelBSelect = document.getElementById("model-b-select");
+    const modelBInput = document.getElementById("model-b-input");
+    const modelBSuggestions = document.getElementById("model-b-suggestions");
     const modelBGroup = document.getElementById("model-b-group");
     const compareToggle = document.getElementById("compare-toggle");
     const feedbackToggle = document.getElementById("feedback-toggle");
     const themeSelect = document.getElementById("theme-select");
     const exportBtn = document.getElementById("export-btn");
     const clearBtn = document.getElementById("clear-btn");
+    const privacyNoteEl = document.getElementById("privacy-note");
     const topbarModePill = document.getElementById("topbar-mode-pill");
+    const topbarProviderPill = document.getElementById("topbar-provider-pill");
     const topbarModelsLabel = document.getElementById("topbar-models-label");
     const quickModeChip = document.getElementById("quick-mode-chip");
     const calibratorPill = document.getElementById("calibrator-pill");
+    const warmupBanner = document.getElementById("warmup-banner");
+    const warmupBannerText = document.getElementById("warmup-banner-text");
+    const warmupByokBtn = document.getElementById("warmup-byok-btn");
 
     const historyLog = [];
+    let currentProvider = "ollama";
+    let userChangedMode = false;
+    let appliedServerDefaultMode = false;
+    let userChangedOllamaA = false;
+    let userChangedOllamaB = false;
+    let healthPollTimer = null;
+
+    // ---- Session-only BYOK storage (NEVER localStorage) ----
+    function sessionKeyForApiKey(provider) {
+      return `byok:api_key:${provider}`;
+    }
+
+    function sessionKeyForBaseUrl(provider) {
+      return `byok:base_url:${provider}`;
+    }
+
+    function readSession(key) {
+      try {
+        return window.sessionStorage.getItem(key) || "";
+      } catch {
+        return "";
+      }
+    }
+
+    function writeSession(key, value) {
+      try {
+        if (value) {
+          window.sessionStorage.setItem(key, value);
+        } else {
+          window.sessionStorage.removeItem(key);
+        }
+      } catch {}
+    }
 
     // ---- Discrete display transition probe (per Modern Web Guidance) ----
     let supportsDisplayTransition;
@@ -1587,6 +2047,16 @@
         appShell.classList.toggle("sidebar-collapsed");
       }
     }
+
+    function ensureSidebarVisible() {
+      const isMobile = window.matchMedia("(max-width: 920px)").matches;
+      if (isMobile) {
+        appShell.classList.add("sidebar-open-mobile");
+      } else {
+        appShell.classList.remove("sidebar-collapsed");
+      }
+    }
+
     sidebarToggleBtn.addEventListener("click", toggleSidebar);
     sidebarBackdrop.addEventListener("click", () => {
       appShell.classList.remove("sidebar-open-mobile");
@@ -1631,18 +2101,214 @@
     systemDarkQuery.addEventListener("change", updateSystemLabel);
     syncThemeControl();
 
+    // ---- Accessible Inline Field Validation (per Modern Web Guidance) ----
+    function linkErrorDescription(field, errorId, shown) {
+      const ids = (field.getAttribute("aria-describedby") || "")
+        .split(/\s+/)
+        .filter((id) => id && id !== errorId);
+      if (shown) ids.push(errorId);
+      if (ids.length > 0) {
+        field.setAttribute("aria-describedby", ids.join(" "));
+      } else {
+        field.removeAttribute("aria-describedby");
+      }
+    }
+
+    function setFieldError(field, errorBox, errorTextEl, message) {
+      errorTextEl.textContent = message;
+      errorBox.hidden = false;
+      field.setAttribute("aria-invalid", "true");
+      field.classList.add("is-invalid");
+      linkErrorDescription(field, errorBox.id, true);
+    }
+
+    function clearFieldError(field, errorBox) {
+      errorBox.hidden = true;
+      field.setAttribute("aria-invalid", "false");
+      field.classList.remove("is-invalid");
+      linkErrorDescription(field, errorBox.id, false);
+    }
+
+    function setApiKeyVisibility(visible) {
+      apiKeyInput.type = visible ? "text" : "password";
+      toggleApiKeyBtn.setAttribute("aria-pressed", visible ? "true" : "false");
+      toggleApiKeyBtn.setAttribute("aria-label", visible ? "Ẩn API key" : "Hiện API key");
+      iconEyeShow.hidden = visible;
+      iconEyeHide.hidden = !visible;
+    }
+
+    toggleApiKeyBtn.addEventListener("click", () => {
+      setApiKeyVisibility(apiKeyInput.type === "password");
+    });
+
+    clearApiKeyBtn.addEventListener("click", () => {
+      apiKeyInput.value = "";
+      writeSession(sessionKeyForApiKey(currentProvider), "");
+      setApiKeyVisibility(false);
+      clearFieldError(apiKeyInput, apiKeyError);
+      apiKeyInput.focus();
+    });
+
+    apiKeyInput.addEventListener("input", () => {
+      writeSession(sessionKeyForApiKey(currentProvider), apiKeyInput.value.trim());
+      if (apiKeyInput.value.trim()) {
+        clearFieldError(apiKeyInput, apiKeyError);
+      }
+    });
+
+    apiBaseUrlInput.addEventListener("input", () => {
+      writeSession(sessionKeyForBaseUrl(currentProvider), apiBaseUrlInput.value.trim());
+      if (/^https?:\/\/\S+/i.test(apiBaseUrlInput.value.trim())) {
+        clearFieldError(apiBaseUrlInput, apiBaseUrlError);
+      }
+    });
+
+    function getProviderMeta(providerId) {
+      return providerCatalog.get(providerId) || DEFAULT_PROVIDERS[0];
+    }
+
+    function populateDatalist(datalistEl, models) {
+      datalistEl.replaceChildren();
+      const seen = new Set();
+      for (const name of models) {
+        const clean = String(name || "").trim();
+        if (!clean || seen.has(clean)) continue;
+        seen.add(clean);
+        const opt = document.createElement("option");
+        opt.value = clean;
+        datalistEl.appendChild(opt);
+      }
+    }
+
+    function refreshCloudDatalists(providerId) {
+      const meta = getProviderMeta(providerId);
+      const extras = PROVIDER_MODEL_SUGGESTIONS[providerId] || [];
+      populateDatalist(modelASuggestions, [meta.default_model, meta.default_critic, ...extras]);
+      populateDatalist(modelBSuggestions, [meta.default_critic, meta.default_model, ...extras]);
+    }
+
+    function getActiveModels() {
+      const meta = getProviderMeta(currentProvider);
+      if (currentProvider === "ollama") {
+        return {
+          modelA: (modelASelect.value || meta.default_model || "qwen2.5:1.5b").trim(),
+          modelB: (modelBSelect.value || meta.default_critic || "llama3.2:1b").trim(),
+        };
+      }
+      return {
+        modelA: (modelAInput.value || meta.default_model || "").trim(),
+        modelB: (modelBInput.value || meta.default_critic || "").trim(),
+      };
+    }
+
+    function applyProviderUI(nextProvider, { savePrevious = true } = {}) {
+      if (savePrevious && currentProvider !== "ollama") {
+        providerModelMemory[currentProvider] = {
+          modelA: modelAInput.value.trim(),
+          modelB: modelBInput.value.trim(),
+        };
+      }
+
+      currentProvider = providerCatalog.has(nextProvider) ? nextProvider : "ollama";
+      providerSelect.value = currentProvider;
+      writeSession("byok:selected_provider", currentProvider);
+
+      const meta = getProviderMeta(currentProvider);
+      const isCloud = currentProvider !== "ollama";
+
+      byokSection.hidden = !isCloud;
+      apiBaseUrlGroup.hidden = currentProvider !== "openai_compatible";
+
+      setApiKeyVisibility(false);
+      clearFieldError(apiKeyInput, apiKeyError);
+      clearFieldError(apiBaseUrlInput, apiBaseUrlError);
+
+      if (isCloud) {
+        apiKeyInput.value = readSession(sessionKeyForApiKey(currentProvider));
+        if (currentProvider === "openai_compatible") {
+          apiBaseUrlInput.value =
+            readSession(sessionKeyForBaseUrl("openai_compatible")) || meta.base_url || "";
+        }
+        refreshCloudDatalists(currentProvider);
+        const remembered = providerModelMemory[currentProvider];
+        modelAInput.value = remembered?.modelA || meta.default_model || "";
+        modelBInput.value = remembered?.modelB || meta.default_critic || "";
+
+        modelASelect.hidden = true;
+        modelAInput.hidden = false;
+        modelALabel.setAttribute("for", "model-a-input");
+        modelALabel.textContent = "Agent A (Cloud Generator)";
+
+        modelBSelect.hidden = true;
+        modelBInput.hidden = false;
+        modelBLabel.setAttribute("for", "model-b-input");
+        modelBLabel.textContent = "Agent B / Trọng tài (Cloud Critic)";
+
+        privacyNoteEl.textContent =
+          "Chế độ BYOK: API key chỉ lưu tạm trong sessionStorage trình duyệt và gửi qua header X-LLM-API-Key, server không lưu.";
+      } else {
+        modelASelect.hidden = false;
+        modelAInput.hidden = true;
+        modelALabel.setAttribute("for", "model-a-select");
+        modelALabel.textContent = "Agent A (Local Generator)";
+
+        modelBSelect.hidden = false;
+        modelBInput.hidden = true;
+        modelBLabel.setAttribute("for", "model-b-select");
+        modelBLabel.textContent = "Agent B / Trọng tài (Critic)";
+
+        privacyNoteEl.textContent =
+          "Chạy cục bộ qua Ollama ($0.00). Chế độ BYOK chỉ lưu API key tạm trong sessionStorage trình duyệt.";
+      }
+
+      updateModeUI();
+    }
+
+    providerSelect.addEventListener("change", () => {
+      applyProviderUI(providerSelect.value, { savePrevious: true });
+    });
+
+    modelAInput.addEventListener("input", () => {
+      userEditedCloudModels.add(`${currentProvider}:a`);
+      providerModelMemory[currentProvider] = {
+        modelA: modelAInput.value.trim(),
+        modelB: modelBInput.value.trim(),
+      };
+      updateModeUI();
+    });
+
+    modelBInput.addEventListener("input", () => {
+      userEditedCloudModels.add(`${currentProvider}:b`);
+      providerModelMemory[currentProvider] = {
+        modelA: modelAInput.value.trim(),
+        modelB: modelBInput.value.trim(),
+      };
+      updateModeUI();
+    });
+
+    warmupByokBtn.addEventListener("click", () => {
+      applyProviderUI("openrouter", { savePrevious: true });
+      ensureSidebarVisible();
+      apiKeyInput.scrollIntoView({ block: "nearest" });
+      apiKeyInput.focus();
+    });
+
     // ---- Mode & Model Controls ----
     function updateModeUI() {
       const m = modeSelect.value;
       const isCompare = compareToggle.checked;
-      const modelA = modelASelect.value || "qwen2.5:3b";
-      const modelB = modelBSelect.value || "gemma3:4b";
+      const { modelA, modelB } = getActiveModels();
+      const shortProvider =
+        PROVIDER_SHORT_LABELS[currentProvider] || getProviderMeta(currentProvider).label || currentProvider;
 
       modeHint.textContent = MODE_HINTS[m] || "";
       modelBGroup.style.display = (m === "baseline" || m === "fast") && !isCompare ? "none" : "flex";
 
       const tag = isCompare ? `COMPARE · ${MODE_LABELS[m] || m.toUpperCase()}` : (MODE_LABELS[m] || m.toUpperCase());
       topbarModePill.textContent = tag;
+      topbarProviderPill.textContent = currentProvider === "ollama" ? "Ollama" : `BYOK · ${shortProvider}`;
+      topbarProviderPill.classList.toggle("is-byok", currentProvider !== "ollama");
+
       const needsTwo = isCompare || (m !== "baseline" && m !== "fast");
       topbarModelsLabel.textContent = needsTwo ? `${modelA} + ${modelB}` : modelA;
       quickModeChip.textContent = isCompare
@@ -1650,11 +2316,93 @@
         : `Chế độ: ${MODE_LABELS[m]}`;
       feedEl.classList.toggle("wide-compare", isCompare);
     }
-    modeSelect.addEventListener("change", updateModeUI);
-    modelASelect.addEventListener("change", updateModeUI);
-    modelBSelect.addEventListener("change", updateModeUI);
+
+    modeSelect.addEventListener("change", () => {
+      userChangedMode = true;
+      updateModeUI();
+    });
+    modelASelect.addEventListener("change", () => {
+      userChangedOllamaA = true;
+      updateModeUI();
+    });
+    modelBSelect.addEventListener("change", () => {
+      userChangedOllamaB = true;
+      updateModeUI();
+    });
     compareToggle.addEventListener("change", updateModeUI);
-    updateModeUI();
+
+    const savedSessionProvider = readSession("byok:selected_provider");
+    applyProviderUI(
+      savedSessionProvider && providerCatalog.has(savedSessionProvider) ? savedSessionProvider : "ollama",
+      { savePrevious: false }
+    );
+
+    function syncProvidersFromHealth(providers) {
+      if (!Array.isArray(providers) || providers.length === 0) return;
+      const activeId = providerSelect.value || currentProvider;
+
+      for (const p of providers) {
+        if (!p || !p.id) continue;
+        const prev = providerCatalog.get(p.id) || {};
+        providerCatalog.set(p.id, { ...prev, ...p });
+      }
+
+      providerSelect.replaceChildren();
+      for (const p of providers) {
+        if (!p || !p.id) continue;
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.label || p.id;
+        if (p.id === activeId) opt.selected = true;
+        providerSelect.appendChild(opt);
+      }
+      if (!providerCatalog.has(currentProvider) && providers[0]?.id) {
+        currentProvider = providers[0].id;
+        providerSelect.value = currentProvider;
+      }
+
+      if (currentProvider !== "ollama") {
+        const meta = getProviderMeta(currentProvider);
+        refreshCloudDatalists(currentProvider);
+        if (!userEditedCloudModels.has(`${currentProvider}:a`) && meta.default_model) {
+          modelAInput.value = meta.default_model;
+        }
+        if (!userEditedCloudModels.has(`${currentProvider}:b`) && meta.default_critic) {
+          modelBInput.value = meta.default_critic;
+        }
+      }
+    }
+
+    function scheduleHealthPoll() {
+      if (healthPollTimer) clearTimeout(healthPollTimer);
+      healthPollTimer = setTimeout(() => {
+        healthPollTimer = null;
+        loadHealth();
+      }, 6000);
+    }
+
+    function stopHealthPoll() {
+      if (healthPollTimer) {
+        clearTimeout(healthPollTimer);
+        healthPollTimer = null;
+      }
+    }
+
+    function modelIsInstalled(expectedName, loadedModels) {
+      const target = String(expectedName || "").trim();
+      if (!target) return false;
+      return loadedModels.some((m) => m === target || m.startsWith(`${target}:`));
+    }
+
+    function formatWarmupMessage(expectedModels, loadedModels) {
+      const expected = Array.isArray(expectedModels) ? expectedModels.filter(Boolean) : [];
+      const loaded = Array.isArray(loadedModels) ? loadedModels : [];
+      if (expected.length > 0) {
+        const readyCount = expected.filter((m) => modelIsInstalled(m, loaded)).length;
+        return `Đang tải sẵn model built-in (${expected.join(", ")}) trên server (${readyCount}/${expected.length})... Bạn có thể đợi hoặc chuyển sang chế độ BYOK (OpenRouter/Groq/Gemini) để chạy ngay!`;
+      }
+      return "Đang tải sẵn model built-in (1B–1.5B) trên server... Bạn có thể đợi hoặc chuyển sang chế độ BYOK (OpenRouter/Groq/Gemini) để chạy ngay!";
+    }
 
     async function loadHealth() {
       const dot = document.getElementById("health-dot");
@@ -1662,22 +2410,59 @@
       try {
         const res = await fetch("/api/health");
         const data = await res.json();
+
         if (data.calibrator_active) {
           calibratorPill.style.display = "inline-flex";
         }
-        if (data.status === "ok") {
-          dot.className = "status-dot online";
-          text.textContent = `Ollama sẵn sàng (${data.models.length} model)`;
-          if (Array.isArray(data.models) && data.models.length > 0) {
-            populateSelect(modelASelect, data.models, data.default_model);
-            populateSelect(modelBSelect, data.models, data.default_critic);
-            updateModeUI();
-          }
-        } else {
-          dot.className = "status-dot offline";
-          text.textContent = "Ollama chưa bật (chạy ollama serve)";
+
+        syncProvidersFromHealth(data.providers);
+
+        if (!userChangedMode && !appliedServerDefaultMode && VALID_MODES.has(data.default_mode)) {
+          modeSelect.value = data.default_mode;
+          appliedServerDefaultMode = true;
         }
+
+        const models = Array.isArray(data.models) ? data.models : [];
+        const expectedModels = Array.isArray(data.expected_models) ? data.expected_models : [];
+        const isWarmingUp = data.ollama_warming_up === true;
+
+        if (models.length > 0) {
+          const preferredA = userChangedOllamaA && models.includes(modelASelect.value)
+            ? modelASelect.value
+            : data.default_model;
+          const preferredB = userChangedOllamaB && models.includes(modelBSelect.value)
+            ? modelBSelect.value
+            : data.default_critic;
+          populateSelect(modelASelect, models, preferredA);
+          populateSelect(modelBSelect, models, preferredB);
+        } else if (expectedModels.length > 0 && !userChangedOllamaA && !userChangedOllamaB) {
+          populateSelect(modelASelect, expectedModels, data.default_model);
+          populateSelect(modelBSelect, expectedModels, data.default_critic);
+        }
+
+        if (isWarmingUp) {
+          warmupBannerText.textContent = formatWarmupMessage(expectedModels, models);
+          warmupBanner.hidden = false;
+          dot.className = "status-dot";
+          text.textContent = expectedModels.length > 0
+            ? `Đang tải model Ollama (${expectedModels.filter((m) => modelIsInstalled(m, models)).length}/${expectedModels.length})...`
+            : "Đang tải sẵn model Ollama...";
+          scheduleHealthPoll();
+        } else {
+          warmupBanner.hidden = true;
+          stopHealthPoll();
+          if (data.status === "ok") {
+            dot.className = "status-dot online";
+            text.textContent = `Ollama sẵn sàng (${models.length} model)`;
+          } else {
+            dot.className = "status-dot offline";
+            text.textContent = "Ollama tắt · Hỗ trợ BYOK Cloud";
+          }
+        }
+        updateModeUI();
       } catch {
+        stopHealthPoll();
+        warmupBanner.hidden = true;
         dot.className = "status-dot offline";
         text.textContent = "Không kiểm tra được Ollama";
       }
@@ -2066,10 +2851,57 @@
       };
     }
 
-    async function consumeAskStream(payload, abortController, onStep) {
+    function buildRequestHeaders(provider) {
+      const headers = { "Content-Type": "application/json" };
+      if (provider !== "ollama") {
+        const apiKey = apiKeyInput.value.trim();
+        if (apiKey) {
+          headers["X-LLM-API-Key"] = apiKey;
+        }
+      }
+      return headers;
+    }
+
+    function validateByokInputs(provider) {
+      if (provider === "ollama") return true;
+
+      const apiKey = apiKeyInput.value.trim();
+      if (!apiKey) {
+        setFieldError(
+          apiKeyInput,
+          apiKeyError,
+          apiKeyErrorText,
+          "Vui lòng nhập API key trước khi gửi yêu cầu BYOK."
+        );
+        ensureSidebarVisible();
+        apiKeyInput.scrollIntoView({ block: "nearest" });
+        apiKeyInput.focus();
+        return false;
+      }
+
+      if (provider === "openai_compatible") {
+        const baseUrl = apiBaseUrlInput.value.trim();
+        if (!baseUrl || !/^https?:\/\/\S+/i.test(baseUrl)) {
+          setFieldError(
+            apiBaseUrlInput,
+            apiBaseUrlError,
+            apiBaseUrlErrorText,
+            "Vui lòng nhập Custom Base URL hợp lệ (vd: https://api.example.com/v1)."
+          );
+          ensureSidebarVisible();
+          apiBaseUrlInput.scrollIntoView({ block: "nearest" });
+          apiBaseUrlInput.focus();
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    async function consumeAskStream(payload, headers, abortController, onStep) {
       const res = await fetch("/api/ask/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
         signal: abortController.signal,
       });
@@ -2234,6 +3066,9 @@
       const prompt = inputEl.value.trim();
       if (!prompt) return;
 
+      const provider = providerSelect.value || "ollama";
+      if (!validateByokInputs(provider)) return;
+
       const abortController = new AbortController();
       activeAbortController = abortController;
 
@@ -2243,13 +3078,18 @@
 
       const isCompare = compareToggle.checked;
       const mode = modeSelect.value;
-      const modelA = modelASelect.value || "qwen2.5:3b";
-      const modelB = modelBSelect.value || "gemma3:4b";
+      const { modelA, modelB } = getActiveModels();
+      const headers = buildRequestHeaders(provider);
+      const customBaseUrl = provider === "openai_compatible" ? apiBaseUrlInput.value.trim() : null;
+      const providerPrefix =
+        provider === "ollama"
+          ? ""
+          : `${PROVIDER_SHORT_LABELS[provider] || provider} · `;
 
       const isMultiAgent = isCompare || mode !== "baseline";
       const loadingLabel = isCompare
-        ? `Đang so sánh Baseline (${modelA}) và Consensus (${modelA} + ${modelB})`
-        : `Đang kiểm chứng (${(MODE_LABELS[mode] || mode).toUpperCase()})`;
+        ? `Đang so sánh Baseline (${providerPrefix}${modelA}) và Consensus (${modelA} + ${modelB})`
+        : `Đang kiểm chứng (${providerPrefix}${(MODE_LABELS[mode] || mode).toUpperCase()})`;
       const loader = createLoadingWidget(loadingLabel, isMultiAgent, () =>
         abortController.abort()
       );
@@ -2263,16 +3103,21 @@
       try {
         if (isCompare) {
           const verMode = mode === "baseline" || mode === "auto" ? "deep" : mode;
+          const comparePayload = {
+            prompt,
+            model: modelA,
+            critic_model: modelB,
+            verification_mode: verMode,
+            provider,
+          };
+          if (provider === "openai_compatible") {
+            comparePayload.api_base_url = customBaseUrl;
+          }
           const res = await fetch("/api/compare", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers,
             signal: abortController.signal,
-            body: JSON.stringify({
-              prompt,
-              model: modelA,
-              critic_model: modelB,
-              verification_mode: verMode,
-            }),
+            body: JSON.stringify(comparePayload),
           });
           const data = await parseJsonResponse(res);
           loader.stop();
@@ -2282,26 +3127,35 @@
           const avatar = el("div", "assistant-avatar", "AI");
           const grid = el("div", "compare-grid");
           grid.appendChild(
-            renderResponseCard(`Baseline (${modelA})`, data.baseline, { prompt, modelLabel: modelA })
+            renderResponseCard(`Baseline (${providerPrefix}${modelA})`, data.baseline, {
+              prompt,
+              modelLabel: `${providerPrefix}${modelA}`,
+            })
           );
           grid.appendChild(
             renderResponseCard(
-              `Consensus ${verMode.toUpperCase()} (${modelA}+${modelB})`,
+              `Consensus ${verMode.toUpperCase()} (${providerPrefix}${modelA}+${modelB})`,
               data.verified,
-              { prompt, modelLabel: `${modelA}+${modelB}` }
+              { prompt, modelLabel: `${providerPrefix}${modelA}+${modelB}` }
             )
           );
           outRow.append(avatar, grid);
           turn.appendChild(outRow);
-          historyLog.push({ prompt, compare: data });
+          historyLog.push({ prompt, provider, compare: data });
         } else {
+          const askPayload = {
+            prompt,
+            mode,
+            model: modelA,
+            critic_model: modelB,
+            provider,
+          };
+          if (provider === "openai_compatible") {
+            askPayload.api_base_url = customBaseUrl;
+          }
           const data = await consumeAskStream(
-            {
-              prompt,
-              mode,
-              model: modelA,
-              critic_model: modelB,
-            },
+            askPayload,
+            headers,
             abortController,
             (step) => loader.updateStep(step)
           );
@@ -2310,15 +3164,15 @@
 
           const label =
             mode === "baseline" || mode === "fast"
-              ? `${mode.toUpperCase()} (${modelA})`
-              : `${mode.toUpperCase()} (${modelA}+${modelB})`;
+              ? `${mode.toUpperCase()} (${providerPrefix}${modelA})`
+              : `${mode.toUpperCase()} (${providerPrefix}${modelA}+${modelB})`;
           const outRow = el("div", "assistant-row");
           outRow.append(
             el("div", "assistant-avatar", "AI"),
             renderResponseCard(label, data, { prompt, modelLabel: label })
           );
           turn.appendChild(outRow);
-          historyLog.push({ prompt, mode, response: data });
+          historyLog.push({ prompt, provider, mode, response: data });
         }
       } catch (err) {
         loader.stop();
