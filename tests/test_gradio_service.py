@@ -6,7 +6,11 @@ from typing import Any
 
 import httpx
 
-from verified_ai.gradio_service import run_compare_pair, stream_verified_run
+from verified_ai.gradio_service import (
+    format_steps_html,
+    run_compare_pair,
+    stream_verified_run,
+)
 from verified_ai.llm import LLMResponse, Message
 from verified_ai.schemas import UsageMetrics
 
@@ -213,3 +217,48 @@ async def _collect_stream(**kwargs: Any) -> list[tuple[str, str, str, str]]:
     async for item in stream_verified_run(**kwargs):
         out.append(item)
     return out
+
+
+def test_format_steps_html_escapes_untrusted_text_and_streams_pills() -> None:
+    """format_steps_html should escape XSS payloads and render horizontal step pills."""
+    empty_html = format_steps_html([])
+    assert "cc-step-bar" in empty_html
+
+    rendered = format_steps_html(
+        [
+            {
+                "node": "sandbox",
+                "label": "<script>alert(1)</script>",
+                "status": "done",
+                "ms": 42.3,
+                "detail": 'bad"attr<tag>',
+            },
+            {
+                "node": "critic",
+                "label": "Critic",
+                "status": "<img onerror=1>",
+                "ms": None,
+                "detail": "",
+            },
+        ]
+    )
+    assert "<script>" not in rendered
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
+    assert "bad&quot;attr&lt;tag&gt;" in rendered
+    assert "cc-step-done" in rendered
+    assert "42ms" in rendered
+    assert "cc-step-running" in rendered
+
+    tok = _FakeHFTok()
+    mdl = _FakeHFModel()
+    frames = asyncio.run(
+        _collect_stream(
+            prompt="Write a Python function `add(a, b)`",
+            mode="standard",
+            provider="hf_local",
+            model="Qwen/Qwen2.5-Coder-1.5B-Instruct",
+            hf_loader=lambda _m: (tok, mdl),
+            steps_format="html",
+        )
+    )
+    assert frames and 'class="cc-step-bar"' in frames[-1][0]

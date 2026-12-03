@@ -1,4 +1,4 @@
-"""Gradio entrypoint for free Hugging Face Spaces deployment (ZeroGPU + BYOK Cloud)."""
+"""Minimalist Studio UI entrypoint for Hugging Face Spaces (ZeroGPU + BYOK Cloud)."""
 
 from __future__ import annotations
 
@@ -32,32 +32,270 @@ _PROVIDER_CHOICES: list[tuple[str, str]] = [
     (str(meta["label"]), key) for key, meta in GRADIO_PROVIDER_PRESETS.items()
 ]
 
+_PROVIDER_SHORT_LABELS: dict[str, str] = {
+    "hf_local": "Built-in ZeroGPU (Qwen 1.5B · Miễn phí)",
+    "openrouter": "OpenRouter (BYOK)",
+    "groq": "Groq (BYOK)",
+    "gemini": "Google Gemini (BYOK)",
+    "openai_compatible": "Custom OpenAI-Compatible (BYOK)",
+}
+
 _MODE_CHOICES: list[tuple[str, str]] = [
-    ("Standard (1 Agent + Sandbox + Critic)", "standard"),
-    ("Fast (1 Agent + Sandbox)", "fast"),
-    ("Deep Debate (2 Agent Cross-Test + Trọng tài)", "deep"),
-    ("Auto (Tự chọn Fast / Deep)", "auto"),
-    ("Baseline (1 Agent, không kiểm chứng)", "baseline"),
+    ("Standard · 1 Agent + Sandbox + Critic", "standard"),
+    ("Fast · 1 Agent + Sandbox", "fast"),
+    ("Deep Debate · 2 Agent Cross-Test", "deep"),
+    ("Auto · Tự chọn Fast / Deep", "auto"),
+    ("Baseline · 1 Agent (Không kiểm chứng)", "baseline"),
 ]
+
+_CUSTOM_CSS = """
+:root {
+  color-scheme: light dark;
+  --cc-border: rgba(113, 113, 122, 0.22);
+  --cc-surface: rgba(255, 255, 255, 0.72);
+  --cc-surface-subtle: rgba(244, 244, 245, 0.78);
+  --cc-text-muted: #52525b;
+  --cc-accent: #4f46e5;
+  --cc-accent-soft: rgba(79, 70, 229, 0.1);
+}
+
+.dark,
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cc-border: rgba(161, 161, 170, 0.2);
+    --cc-surface: rgba(24, 24, 27, 0.72);
+    --cc-surface-subtle: rgba(39, 39, 42, 0.7);
+    --cc-text-muted: #a1a1aa;
+    --cc-accent: #818cf8;
+    --cc-accent-soft: rgba(129, 140, 248, 0.14);
+  }
+}
+
+.gradio-container {
+  max-width: 920px !important;
+  margin: 0 auto !important;
+  padding: 24px 18px 56px !important;
+}
+
+footer {
+  display: none !important;
+}
+
+.cc-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--cc-border);
+}
+
+.cc-brand-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.cc-brand-sub {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+  color: var(--cc-text-muted);
+}
+
+.cc-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface-subtle);
+  color: var(--cc-text-muted);
+}
+
+.cc-badge-accent {
+  border-color: rgba(79, 70, 229, 0.28);
+  background: var(--cc-accent-soft);
+  color: var(--cc-accent);
+}
+
+.cc-composer {
+  border: 1px solid var(--cc-border) !important;
+  border-radius: 14px !important;
+  padding: 12px 14px !important;
+  background: var(--cc-surface) !important;
+  gap: 10px !important;
+}
+
+.cc-composer textarea {
+  resize: vertical !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  font-size: 0.96rem !important;
+  line-height: 1.55 !important;
+  padding: 4px 2px !important;
+}
+
+.cc-composer textarea:focus {
+  outline: none !important;
+}
+
+.cc-composer-bar {
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  padding-top: 8px;
+  border-top: 1px solid var(--cc-border);
+}
+
+.cc-chips {
+  gap: 8px !important;
+  margin: 10px 0 12px !important;
+}
+
+.cc-chip-btn {
+  border-radius: 999px !important;
+  font-size: 0.8rem !important;
+  font-weight: 500 !important;
+  border: 1px solid var(--cc-border) !important;
+  background: var(--cc-surface-subtle) !important;
+}
+
+.cc-settings-acc {
+  border: 1px solid var(--cc-border) !important;
+  border-radius: 12px !important;
+  margin-bottom: 14px !important;
+}
+
+.cc-step-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 14px;
+}
+
+.cc-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-surface-subtle);
+}
+
+.cc-step-running {
+  border-color: rgba(79, 70, 229, 0.35);
+  background: var(--cc-accent-soft);
+  color: var(--cc-accent);
+}
+
+.cc-step-done {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+  color: #059669;
+}
+
+.dark .cc-step-done {
+  color: #34d399;
+}
+
+.cc-step-failed {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+}
+
+.dark .cc-step-failed {
+  color: #f87171;
+}
+
+.cc-step-skipped {
+  opacity: 0.72;
+}
+
+.cc-step-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: cc-pulse 1.1s ease-in-out infinite;
+}
+
+.cc-step-ms {
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes cc-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.cc-answer-card {
+  border: 1px solid var(--cc-border) !important;
+  border-radius: 14px !important;
+  padding: 18px 20px !important;
+  background: var(--cc-surface) !important;
+  margin-bottom: 12px !important;
+}
+
+.cc-answer-card h3 {
+  margin-top: 0 !important;
+}
+"""
+
+
+def _build_theme() -> gr.themes.Base:
+    return gr.themes.Base(
+        primary_hue=gr.themes.colors.indigo,
+        neutral_hue=gr.themes.colors.zinc,
+        font=[gr.themes.GoogleFont("Inter"), "system-ui", "sans-serif"],
+        font_mono=[gr.themes.GoogleFont("JetBrains Mono"), "ui-monospace", "monospace"],
+    ).set(
+        block_border_width="1px",
+        block_shadow="none",
+        button_shadow="none",
+        button_primary_background_fill="*primary_600",
+        button_primary_background_fill_hover="*primary_700",
+        button_primary_text_color="white",
+    )
 
 
 def _on_provider_change(
     provider: str,
-) -> tuple[dict[str, Any], dict[str, Any], str, str, str, str]:
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str, str, str, str]:
     preset = GRADIO_PROVIDER_PRESETS.get(provider, GRADIO_PROVIDER_PRESETS["hf_local"])
     requires_key = bool(preset["requires_api_key"])
     show_custom_url = provider == "openai_compatible"
+    short_label = _PROVIDER_SHORT_LABELS.get(provider, provider)
     return (
+        gr.update(label=f"Cấu hình: {short_label}"),
         gr.update(visible=requires_key, value=""),
         gr.update(visible=show_custom_url, value=str(preset.get("base_url") or "")),
         str(preset["default_model"]),
         str(preset["default_critic"]),
         str(preset["default_mode"]),
         (
-            "💡 *Đang dùng model built-in `Qwen/Qwen2.5-Coder-1.5B-Instruct` miễn phí trên ZeroGPU "
-            "(lần đầu chạy sẽ khởi tạo/tải weight nhanh trên GPU; không cần API Key).*"
+            "Dùng model built-in `Qwen/Qwen2.5-Coder-1.5B-Instruct` miễn phí trên ZeroGPU "
+            "(không cần API Key)."
             if not requires_key
-            else "🔑 *API Key chỉ tồn tại trong phiên chạy hiện tại trên RAM; server không lưu hoặc ghi log.*"
+            else "API Key chỉ lưu trong RAM của phiên chạy hiện tại; server không lưu trữ hay ghi log."
         ),
     )
 
@@ -70,8 +308,10 @@ async def _handle_stream_ask(
     critic_model: str,
     api_key: str,
     api_base_url: str,
-) -> AsyncIterator[tuple[str, str, str, str]]:
-    async for steps_md, answer_md, code_str, evidence_md in stream_verified_run(
+) -> AsyncIterator[
+    tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], str]
+]:
+    async for steps_html, answer_md, code_str, evidence_md in stream_verified_run(
         prompt=prompt,
         mode=mode,
         provider=provider,
@@ -81,8 +321,19 @@ async def _handle_stream_ask(
         api_base_url=api_base_url or None,
         sandbox_timeout=_SANDBOX_TIMEOUT,
         calibrator=_CALIBRATOR,
+        steps_format="html",
     ):
-        yield steps_md, answer_md, code_str, evidence_md
+        has_steps = bool(steps_html.strip())
+        has_ans = bool(answer_md.strip())
+        has_code = bool(code_str.strip())
+        has_ev = bool(evidence_md.strip())
+        yield (
+            gr.update(value=steps_html, visible=has_steps),
+            gr.update(value=answer_md, visible=has_ans),
+            gr.update(value=code_str, visible=has_code),
+            gr.update(visible=has_ev),
+            evidence_md,
+        )
 
 
 async def _handle_compare(
@@ -93,8 +344,8 @@ async def _handle_compare(
     critic_model: str,
     api_key: str,
     api_base_url: str,
-) -> tuple[str, str, str]:
-    return await run_compare_pair(
+) -> tuple[dict[str, Any], dict[str, Any], str, str]:
+    baseline_md, verified_md, summary_md = await run_compare_pair(
         prompt=prompt,
         verification_mode=verification_mode,
         provider=provider,
@@ -105,100 +356,149 @@ async def _handle_compare(
         sandbox_timeout=_SANDBOX_TIMEOUT,
         calibrator=_CALIBRATOR,
     )
+    has_results = bool(baseline_md.strip() or verified_md.strip())
+    return (
+        gr.update(value=summary_md, visible=bool(summary_md.strip())),
+        gr.update(visible=has_results),
+        baseline_md,
+        verified_md,
+    )
 
 
 def build_demo() -> gr.Blocks:
-    """Construct the Gradio Blocks application for Calibrated Consensus Studio."""
+    """Construct the minimalist Gradio Studio application."""
     default_preset = GRADIO_PROVIDER_PRESETS["hf_local"]
-    cal_badge = "Bật (`calibrator_v1.json`)" if _CALIBRATOR is not None else "Rule-based"
+    cal_label = "Calibrator v1" if _CALIBRATOR is not None else "Rule-based"
 
     with gr.Blocks(
-        theme=gr.themes.Soft(),
+        theme=_build_theme(),
+        css=_CUSTOM_CSS,
         title="Calibrated Consensus Studio",
     ) as demo:
-        gr.Markdown(
-            "# 🛡️ Calibrated Consensus Studio\n"
-            "Trợ lý AI đa agent tự kiểm chứng cho lập trình viên Python: "
-            "**API Inspector (AST + `inspect`) → Subprocess Sandbox (`python -I`, timeout, `rlimit`) "
-            "→ Conditional Debate → Calibrator** "
-            f"(Hiệu chuẩn hiện tại: `{cal_badge}`)."
-        )
-
-        with gr.Accordion("⚙️ Cấu hình Nhà cung cấp LLM & Chế độ Kiểm chứng", open=True):
-            with gr.Row():
-                provider_dd = gr.Dropdown(
-                    label="Nhà cung cấp (Provider)",
-                    choices=_PROVIDER_CHOICES,
-                    value="hf_local",
-                    scale=2,
-                )
-                mode_dd = gr.Dropdown(
-                    label="Chế độ kiểm chứng",
-                    choices=_MODE_CHOICES,
-                    value=str(default_preset["default_mode"]),
-                    scale=2,
-                )
-            with gr.Row():
-                model_tb = gr.Textbox(
-                    label="Model Agent A (Generator)",
-                    value=str(default_preset["default_model"]),
-                    info="Built-in ZeroGPU gợi ý: Qwen/Qwen2.5-Coder-1.5B-Instruct hoặc 0.5B-Instruct",
-                )
-                critic_tb = gr.Textbox(
-                    label="Model Agent B (Critic / Referee)",
-                    value=str(default_preset["default_critic"]),
-                    info="BYOK nên chọn 2 model khác họ (vd: Qwen + Gemma/Llama/Gemini)",
-                )
-            with gr.Row():
-                api_key_tb = gr.Textbox(
-                    label="API Key (BYOK — gửi trực tiếp trên RAM, không lưu trữ)",
-                    type="password",
-                    placeholder="Dán OpenRouter / Groq / Gemini API Key...",
-                    visible=False,
-                )
-                base_url_tb = gr.Textbox(
-                    label="Custom OpenAI-Compatible Base URL",
-                    placeholder="https://api.example.com/v1",
-                    visible=False,
-                )
-            provider_note = gr.Markdown(
-                "💡 *Đang dùng model built-in `Qwen/Qwen2.5-Coder-1.5B-Instruct` miễn phí trên ZeroGPU "
-                "(lần đầu chạy sẽ khởi tạo/tải weight nhanh trên GPU; không cần API Key).*"
-            )
-
-        provider_dd.change(
-            fn=_on_provider_change,
-            inputs=[provider_dd],
-            outputs=[api_key_tb, base_url_tb, model_tb, critic_tb, mode_dd, provider_note],
+        gr.HTML(
+            '<header class="cc-header">'
+            "<div>"
+            '<h1 class="cc-brand-title">Calibrated Consensus</h1>'
+            '<p class="cc-brand-sub">'
+            "Kiểm chứng code &amp; API Python bằng Multi-Agent Debate + Sandbox"
+            "</p>"
+            "</div>"
+            '<div class="cc-badges">'
+            '<span class="cc-badge cc-badge-accent">ZeroGPU Free</span>'
+            f'<span class="cc-badge">{cal_label}</span>'
+            "</div>"
+            "</header>"
         )
 
         with gr.Tabs():
-            with gr.Tab("🔎 Hỏi & Kiểm chứng (Live Stream)"):
-                ask_prompt = gr.Textbox(
-                    label="Câu hỏi / Yêu cầu viết hàm Python",
-                    lines=4,
-                    placeholder=(
-                        "Ví dụ: Viết hàm `merge_intervals(intervals)` gộp các khoảng chồng lấn "
-                        "hoặc hỏi về một API Python..."
-                    ),
-                )
-                with gr.Row():
-                    ex1_btn = gr.Button("🪤 Thử bẫy API giả (os.path.safe_join)", size="sm")
-                    ex2_btn = gr.Button("🧪 Thử viết hàm + Sandbox", size="sm")
-                    ex3_btn = gr.Button("📚 Thử câu hỏi stdlib (json.dumps)", size="sm")
-                    ask_btn = gr.Button("🚀 Chạy Kiểm chứng", variant="primary")
-
-                steps_md = gr.Markdown(label="Tiến trình Pipeline (Live)")
-                with gr.Row():
-                    with gr.Column(scale=3):
-                        answer_md = gr.Markdown(label="Câu trả lời & Độ tin cậy")
-                        code_out = gr.Code(
-                            label="Code Python đã kiểm chứng",
-                            language="python",
-                            interactive=False,
+            with gr.Tab("Kiểm chứng"):
+                with gr.Column(elem_classes=["cc-composer"]):
+                    ask_prompt = gr.Textbox(
+                        show_label=False,
+                        container=False,
+                        lines=3,
+                        max_lines=10,
+                        autofocus=True,
+                        placeholder="Nhập câu hỏi API Python hoặc mô tả hàm bạn muốn kiểm chứng...",
+                    )
+                    with gr.Row(elem_classes=["cc-composer-bar"]):
+                        mode_dd = gr.Dropdown(
+                            show_label=False,
+                            container=False,
+                            choices=_MODE_CHOICES,
+                            value=str(default_preset["default_mode"]),
+                            scale=3,
                         )
-                    with gr.Column(scale=2):
-                        evidence_md = gr.Markdown(label="Bằng chứng Sandbox & API Inspector")
+                        ask_btn = gr.Button(
+                            "Kiểm chứng",
+                            variant="primary",
+                            scale=1,
+                        )
+
+                with gr.Row(elem_classes=["cc-chips"]):
+                    ex1_btn = gr.Button(
+                        "Bẫy API: os.path.safe_join",
+                        size="sm",
+                        variant="secondary",
+                        elem_classes=["cc-chip-btn"],
+                    )
+                    ex2_btn = gr.Button(
+                        "Code + Sandbox: flatten_unique",
+                        size="sm",
+                        variant="secondary",
+                        elem_classes=["cc-chip-btn"],
+                    )
+                    ex3_btn = gr.Button(
+                        "Stdlib: json.dumps(default=...)",
+                        size="sm",
+                        variant="secondary",
+                        elem_classes=["cc-chip-btn"],
+                    )
+
+                with gr.Accordion(
+                    f"Cấu hình: {_PROVIDER_SHORT_LABELS['hf_local']}",
+                    open=False,
+                    elem_classes=["cc-settings-acc"],
+                ) as settings_acc:
+                    provider_dd = gr.Dropdown(
+                        label="Nhà cung cấp (Provider)",
+                        choices=_PROVIDER_CHOICES,
+                        value="hf_local",
+                    )
+                    with gr.Row():
+                        model_tb = gr.Textbox(
+                            label="Agent A (Generator)",
+                            value=str(default_preset["default_model"]),
+                        )
+                        critic_tb = gr.Textbox(
+                            label="Agent B (Critic / Referee)",
+                            value=str(default_preset["default_critic"]),
+                        )
+                    with gr.Row():
+                        api_key_tb = gr.Textbox(
+                            label="API Key (BYOK)",
+                            type="password",
+                            placeholder="Dán OpenRouter / Groq / Gemini API Key...",
+                            visible=False,
+                        )
+                        base_url_tb = gr.Textbox(
+                            label="Custom Base URL",
+                            placeholder="https://api.example.com/v1",
+                            visible=False,
+                        )
+                    provider_note = gr.Markdown(
+                        "Dùng model built-in `Qwen/Qwen2.5-Coder-1.5B-Instruct` miễn phí trên ZeroGPU "
+                        "(không cần API Key)."
+                    )
+
+                steps_html = gr.HTML(visible=False)
+                answer_md = gr.Markdown(visible=False, elem_classes=["cc-answer-card"])
+                code_out = gr.Code(
+                    label="Mã Python đã kiểm chứng",
+                    language="python",
+                    interactive=False,
+                    visible=False,
+                )
+                with gr.Accordion(
+                    "Bằng chứng kiểm chứng (Sandbox & API Inspector)",
+                    open=False,
+                    visible=False,
+                ) as evidence_acc:
+                    evidence_md = gr.Markdown()
+
+                provider_dd.change(
+                    fn=_on_provider_change,
+                    inputs=[provider_dd],
+                    outputs=[
+                        settings_acc,
+                        api_key_tb,
+                        base_url_tb,
+                        model_tb,
+                        critic_tb,
+                        mode_dd,
+                        provider_note,
+                    ],
+                )
 
                 ex1_btn.click(
                     fn=lambda: "Hãy viết ví dụ dùng `os.path.safe_join` trong thư viện chuẩn Python.",
@@ -227,31 +527,36 @@ def build_demo() -> gr.Blocks:
                         api_key_tb,
                         base_url_tb,
                     ],
-                    outputs=[steps_md, answer_md, code_out, evidence_md],
+                    outputs=[steps_html, answer_md, code_out, evidence_acc, evidence_md],
                 )
 
-            with gr.Tab("⚖️ So sánh Baseline vs Verified Consensus"):
-                cmp_prompt = gr.Textbox(
-                    label="Prompt so sánh trực tiếp",
-                    lines=4,
-                    placeholder="Nhập câu hỏi bẫy hoặc yêu cầu viết code để so sánh trước/sau kiểm chứng...",
-                )
-                with gr.Row():
-                    cmp_mode = gr.Dropdown(
-                        label="Chế độ Verified bên phải",
-                        choices=[
-                            ("Standard", "standard"),
-                            ("Fast", "fast"),
-                            ("Deep Debate", "deep"),
-                        ],
-                        value="standard",
+            with gr.Tab("So sánh Baseline"):
+                with gr.Column(elem_classes=["cc-composer"]):
+                    cmp_prompt = gr.Textbox(
+                        show_label=False,
+                        container=False,
+                        lines=3,
+                        max_lines=10,
+                        placeholder="Nhập prompt để đối chiếu trực tiếp Single-Agent Baseline vs Verified Consensus...",
                     )
-                    cmp_btn = gr.Button("⚖️ So sánh trực tiếp", variant="primary")
+                    with gr.Row(elem_classes=["cc-composer-bar"]):
+                        cmp_mode = gr.Dropdown(
+                            show_label=False,
+                            container=False,
+                            choices=[
+                                ("Standard · Sandbox + Critic", "standard"),
+                                ("Fast · Sandbox", "fast"),
+                                ("Deep Debate · 2 Agent Cross-Test", "deep"),
+                            ],
+                            value="standard",
+                            scale=3,
+                        )
+                        cmp_btn = gr.Button("So sánh", variant="primary", scale=1)
 
-                cmp_summary_md = gr.Markdown()
-                with gr.Row():
-                    cmp_baseline_md = gr.Markdown(label="Single-Agent Baseline")
-                    cmp_verified_md = gr.Markdown(label="Verified Consensus")
+                cmp_summary_md = gr.Markdown(visible=False)
+                with gr.Row(visible=False) as cmp_row:
+                    cmp_baseline_md = gr.Markdown(elem_classes=["cc-answer-card"])
+                    cmp_verified_md = gr.Markdown(elem_classes=["cc-answer-card"])
 
                 cmp_btn.click(
                     fn=_handle_compare,
@@ -264,7 +569,7 @@ def build_demo() -> gr.Blocks:
                         api_key_tb,
                         base_url_tb,
                     ],
-                    outputs=[cmp_baseline_md, cmp_verified_md, cmp_summary_md],
+                    outputs=[cmp_summary_md, cmp_row, cmp_baseline_md, cmp_verified_md],
                 )
 
     demo.queue(default_concurrency_limit=1, max_size=12)

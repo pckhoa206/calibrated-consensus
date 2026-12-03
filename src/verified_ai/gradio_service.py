@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import inspect
 import logging
 import os
@@ -156,6 +157,51 @@ def format_steps_markdown(steps: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def format_steps_html(steps: list[dict[str, Any]]) -> str:
+    """Render live pipeline step events as compact, XSS-safe horizontal HTML pills."""
+    if not steps:
+        return (
+            '<div class="cc-step-bar">'
+            '<span class="cc-step-pill cc-step-running">'
+            '<span class="cc-step-dot"></span>'
+            '<span class="cc-step-label">Đang khởi tạo pipeline...</span>'
+            "</span>"
+            "</div>"
+        )
+
+    valid_statuses = {"running", "done", "failed", "skipped"}
+    glyphs = {"running": "•", "done": "✓", "failed": "×", "skipped": "–"}
+    pills: list[str] = []
+    for step in steps:
+        raw_status = str(step.get("status", "running")).lower()
+        status = raw_status if raw_status in valid_statuses else "running"
+        glyph = glyphs.get(status, "•")
+        label = html.escape(str(step.get("label") or step.get("node") or "Step"), quote=True)
+        detail = html.escape(
+            str(step.get("detail") or "").replace("\n", " ").strip(), quote=True
+        )
+        ms = step.get("ms")
+        ms_html = (
+            f'<span class="cc-step-ms">{html.escape(f"{float(ms):.0f}ms", quote=True)}</span>'
+            if isinstance(ms, (int, float))
+            else ""
+        )
+        title_attr = f' title="{detail}"' if detail else ""
+        icon_el = (
+            '<span class="cc-step-dot"></span>'
+            if status == "running"
+            else f'<span class="cc-step-icon">{glyph}</span>'
+        )
+        pills.append(
+            f'<span class="cc-step-pill cc-step-{status}"{title_attr}>'
+            f"{icon_el}"
+            f'<span class="cc-step-label">{label}</span>'
+            f"{ms_html}"
+            "</span>"
+        )
+    return f'<div class="cc-step-bar">{"".join(pills)}</div>'
+
+
 def format_verified_response(resp: VerifiedResponse) -> tuple[str, str, str]:
     """Format a `VerifiedResponse` into `(answer_md, code_str, evidence_md)`."""
     badge = _CONFIDENCE_BADGES.get(resp.confidence, str(resp.confidence.value).upper())
@@ -290,8 +336,10 @@ async def stream_verified_run(
     calibrator: LearnedCalibrator | None = None,
     hf_loader: HFLoader | None = None,
     cloud_client_factory: CloudClientFactory | None = None,
+    steps_format: Literal["markdown", "html"] = "markdown",
 ) -> AsyncIterator[tuple[str, str, str, str]]:
-    """Run Baseline or MultiAgentConsensus and yield `(steps_md, answer_md, code, evidence_md)`."""
+    """Run Baseline or MultiAgentConsensus and yield `(steps, answer_md, code, evidence_md)`."""
+    render_steps = format_steps_html if steps_format == "html" else format_steps_markdown
     cleaned_prompt = prompt.strip()
     if not cleaned_prompt:
         yield ("", "⚠️ **Vui lòng nhập câu hỏi hoặc yêu cầu viết hàm Python.**", "", "")
@@ -385,7 +433,7 @@ async def stream_verified_run(
                 step_index[node] = len(ordered_steps)
                 ordered_steps.append(event)
             yield (
-                format_steps_markdown(ordered_steps),
+                render_steps(ordered_steps),
                 "⏳ *Đang xử lý kiểm chứng...*",
                 "",
                 "",
@@ -398,11 +446,11 @@ async def stream_verified_run(
         except asyncio.CancelledError:
             pass
 
-    steps_md = format_steps_markdown(ordered_steps)
+    steps_out = render_steps(ordered_steps)
     err = outcome["error"]
     if err is not None:
         yield (
-            steps_md,
+            steps_out,
             _format_user_error(err, provider=provider, api_key=api_key),
             "",
             "",
@@ -411,11 +459,11 @@ async def stream_verified_run(
 
     res = outcome["result"]
     if res is None:
-        yield (steps_md, "❌ **Không nhận được kết quả từ hệ thống.**", "", "")
+        yield (steps_out, "❌ **Không nhận được kết quả từ hệ thống.**", "", "")
         return
 
     answer_md, code_str, evidence_md = format_verified_response(res)
-    yield (steps_md, answer_md, code_str, evidence_md)
+    yield (steps_out, answer_md, code_str, evidence_md)
 
 
 async def run_compare_pair(
