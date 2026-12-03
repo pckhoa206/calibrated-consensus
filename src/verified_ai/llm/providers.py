@@ -21,11 +21,11 @@ BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
 
 GRADIO_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     "hf_local": {
-        "label": "Built-in CPU (Qwen2.5-Coder-0.5B — Miễn phí, không cần Key)",
+        "label": "Built-in ZeroGPU (Qwen2.5-Coder-1.5B — Miễn phí, không cần Key)",
         "requires_api_key": False,
         "base_url": None,
-        "default_model": "Qwen/Qwen2.5-Coder-0.5B-Instruct",
-        "default_critic": "Qwen/Qwen2.5-Coder-0.5B-Instruct",
+        "default_model": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
+        "default_critic": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
         "default_mode": "standard",
     },
     "openrouter": {

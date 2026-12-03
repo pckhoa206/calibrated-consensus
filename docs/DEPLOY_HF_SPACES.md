@@ -2,25 +2,25 @@
 
 Tài liệu này hướng dẫn 2 cách đưa **Calibrated Consensus** lên môi trường công khai với chi phí **`$0`**:
 
-1. **Hướng 1 (Khuyên dùng, Miễn phí 100% trên Hugging Face Spaces): `SDK = Gradio`** dùng [app.py](../app.py) + [requirements.txt](../requirements.txt) — chạy trực tiếp trên gói **CPU Basic (2 vCPU · 16 GB RAM, Free)** với cả **Model Built-in miễn phí (`Qwen/Qwen2.5-Coder-0.5B-Instruct`)** lẫn **BYOK Cloud API** (OpenRouter / Groq / Google Gemini / Custom).
-2. **Hướng 2 (Render Free / Self-host / HF Pro): `Docker SDK`** dùng [Dockerfile](../Dockerfile) — giữ nguyên giao diện FastAPI + SSE tại [index.html](../src/verified_ai/web/static/index.html) (*lưu ý: tạo Space `Docker SDK` mới trên Hugging Face hiện yêu cầu gói trả phí; gói Free của Render `512 MB RAM` dùng `DISABLE_BUILTIN_OLLAMA=1` ở chế độ BYOK-only*).
+1. **Hướng 1 (Khuyên dùng, Miễn phí 100% trên Hugging Face Spaces): `SDK = Gradio` + `ZeroGPU (Free)`** dùng [app.py](../app.py) + [requirements.txt](../requirements.txt) — chạy trực tiếp trên gói **ZeroGPU (`zero-a10g`, Free)** với cả **Model Built-in miễn phí (`Qwen/Qwen2.5-Coder-1.5B-Instruct`)** lẫn **BYOK Cloud API** (OpenRouter / Groq / Google Gemini / Custom).
+2. **Hướng 2 (Render Free / Self-host / HF Pro): `Docker SDK`** dùng [Dockerfile](../Dockerfile) — giữ nguyên giao diện FastAPI + SSE tại [index.html](../src/verified_ai/web/static/index.html) (*lưu ý: tạo Space `Docker SDK` hoặc `CPU Basic` mới trên Hugging Face hiện yêu cầu gói trả phí; gói Free của Render `512 MB RAM` dùng `DISABLE_BUILTIN_OLLAMA=1` ở chế độ BYOK-only*).
 
 ---
 
-## 1. Triển khai Miễn Phí lên Hugging Face Spaces (`SDK = Gradio`)
+## 1. Triển khai Miễn Phí lên Hugging Face Spaces (`SDK = Gradio` + `ZeroGPU`)
 
-### Điểm nổi bật của chế độ Hybrid trên Gradio Space
-- **Dùng ngay không cần API Key (Built-in CPU):** Sử dụng `HuggingFaceLocalClient` nạp `Qwen/Qwen2.5-Coder-0.5B-Instruct` trực tiếp trên **16 GB RAM miễn phí** (cache lưu ở `/tmp/hf_cache` khi có biến `SPACE_ID`). Lần chạy đầu sẽ mất vài chục giây tải weight từ Hub; mặc định chọn mode `standard` để phản hồi gọn trên 2 vCPU.
-- **Tăng tốc tức thì với BYOK (2–5 giây):** Người dùng có thể chuyển Provider sang **OpenRouter**, **Groq**, **Google Gemini**, hoặc **Custom OpenAI-Compatible** và dán API key cá nhân (chỉ dùng trong RAM của phiên hiện tại, không lưu đĩa, không ghi log) để chạy **Deep Debate 2 model khác họ**.
+### Điểm nổi bật của chế độ Hybrid trên Gradio + ZeroGPU Space
+- **Dùng ngay không cần API Key (Built-in ZeroGPU):** Sử dụng `HuggingFaceLocalClient` (`@spaces.GPU(duration=60)`) nạp `Qwen/Qwen2.5-Coder-1.5B-Instruct` trên GPU ZeroGPU miễn phí (cache lưu ở `/tmp/hf_cache` khi có biến `SPACE_ID`).
+- **Tăng tốc & Đa dạng model với BYOK (2–5 giây):** Người dùng có thể chuyển Provider sang **OpenRouter**, **Groq**, **Google Gemini**, hoặc **Custom OpenAI-Compatible** và dán API key cá nhân (chỉ dùng trong RAM của phiên hiện tại, không lưu đĩa, không ghi log) để chạy **Deep Debate 2 model khác họ**.
 - **An toàn Sandbox & Backend:** Code sinh ra luôn chạy qua `python -I` với biến môi trường đã làm sạch (`sanitized env`, chặn lộ token/secret), giới hạn thời gian `8s` và POSIX `rlimit` (`RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_AS` trên Linux).
 
 ### Bước 1: Tạo Space miễn phí
 1. Truy cập [huggingface.co/new-space](https://huggingface.co/new-space).
 2. Đặt tên Space (ví dụ `calibrated-consensus`).
-3. Chọn **Space SDK = `Gradio`** (`Blank`), phần cứng **CPU Basic — 2 vCPU · 16 GB RAM (Free)**.
+3. Chọn **Space SDK = `Gradio`** (`Blank`), phần cứng **ZeroGPU (Free)**.
 
 ### Bước 2: Cấu hình YAML frontmatter ở đầu `README.md` của Space
-Khi push lên Hugging Face Space, hãy đặt khối YAML sau ở **đầu file `README.md` trên nhánh `main` của Space** để HF Spaces chạy [app.py](../app.py) bằng Gradio 5:
+Khi push lên Hugging Face Space, hãy đặt khối YAML sau ở **đầu file `README.md` trên nhánh `main` của Space** để HF Spaces chạy [app.py](../app.py) trên ZeroGPU:
 
 ```yaml
 ---
@@ -31,11 +31,12 @@ colorTo: indigo
 sdk: gradio
 sdk_version: 5.23.1
 app_file: app.py
+suggested_hardware: zero-a10g
 pinned: false
 ---
 ```
 
-> **Lưu ý:** HF Spaces tự cài các thư viện trong [requirements.txt](../requirements.txt) (`gradio`, `transformers`, `torch`, `accelerate`, `httpx`, `pydantic`) và chạy `app.py` (tự thêm `src/` vào `sys.path`).
+> **Lưu ý:** HF Spaces tự cài các thư viện trong [requirements.txt](../requirements.txt) (`transformers`, `accelerate`, `safetensors`, `httpx`, `pydantic`) trên nền CUDA PyTorch có sẵn của ZeroGPU (không ghim cứng `torch` hay `gradio` trong `requirements.txt` để tránh xung đột driver ZeroGPU).
 
 ### Bước 3: Cài `hf` CLI, đăng nhập & push lên Space
 ```bash

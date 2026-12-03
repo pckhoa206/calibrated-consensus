@@ -1,4 +1,4 @@
-"""Gradio entrypoint for free Hugging Face Spaces deployment (CPU Basic + BYOK Cloud)."""
+"""Gradio entrypoint for free Hugging Face Spaces deployment (ZeroGPU + BYOK Cloud)."""
 
 from __future__ import annotations
 
@@ -54,8 +54,8 @@ def _on_provider_change(
         str(preset["default_critic"]),
         str(preset["default_mode"]),
         (
-            "💡 *Đang dùng model built-in `Qwen/Qwen2.5-Coder-0.5B-Instruct` miễn phí trên CPU "
-            "(lần đầu chạy sẽ tải weight vài chục giây; không cần API Key).*"
+            "💡 *Đang dùng model built-in `Qwen/Qwen2.5-Coder-1.5B-Instruct` miễn phí trên ZeroGPU "
+            "(lần đầu chạy sẽ khởi tạo/tải weight nhanh trên GPU; không cần API Key).*"
             if not requires_key
             else "🔑 *API Key chỉ tồn tại trong phiên chạy hiện tại trên RAM; server không lưu hoặc ghi log.*"
         ),
@@ -142,7 +142,7 @@ def build_demo() -> gr.Blocks:
                 model_tb = gr.Textbox(
                     label="Model Agent A (Generator)",
                     value=str(default_preset["default_model"]),
-                    info="Built-in CPU gợi ý: Qwen/Qwen2.5-Coder-0.5B-Instruct hoặc 1.5B-Instruct",
+                    info="Built-in ZeroGPU gợi ý: Qwen/Qwen2.5-Coder-1.5B-Instruct hoặc 0.5B-Instruct",
                 )
                 critic_tb = gr.Textbox(
                     label="Model Agent B (Critic / Referee)",
@@ -162,8 +162,8 @@ def build_demo() -> gr.Blocks:
                     visible=False,
                 )
             provider_note = gr.Markdown(
-                "💡 *Đang dùng model built-in `Qwen/Qwen2.5-Coder-0.5B-Instruct` miễn phí trên CPU "
-                "(lần đầu chạy sẽ tải weight vài chục giây; không cần API Key).*"
+                "💡 *Đang dùng model built-in `Qwen/Qwen2.5-Coder-1.5B-Instruct` miễn phí trên ZeroGPU "
+                "(lần đầu chạy sẽ khởi tạo/tải weight nhanh trên GPU; không cần API Key).*"
             )
 
         provider_dd.change(
