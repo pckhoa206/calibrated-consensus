@@ -354,10 +354,15 @@ def test_zerogpu_quota_error_verdict_html_and_code_dedup() -> None:
 
 
 def test_app_ui_design_tokens_and_motion_rules() -> None:
-    """app.py should apply ui-ux-pro-max typography, reduced-motion, and Gradio 5 safety."""
+    """app.py should apply ui-ux-pro-max typography, reduced-motion, and clickable mode controls."""
     app_src = Path("app.py").read_text(encoding="utf-8")
     assert "IBM Plex Sans" in app_src
     assert "JetBrains Mono" in app_src
     assert "prefers-reduced-motion: reduce" in app_src
     assert "cc-live-dot" in app_src
+    assert "cc-mode-radio" in app_src
+    assert "mode_dd = gr.Radio(" in app_src
+    assert "cmp_mode = gr.Radio(" in app_src
+    assert "filterable=False" in app_src
+    assert "transform: none;" in app_src
     assert "button_shadow" not in app_src

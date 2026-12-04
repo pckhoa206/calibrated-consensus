@@ -41,11 +41,11 @@ _PROVIDER_SHORT_LABELS: dict[str, str] = {
 }
 
 _MODE_CHOICES: list[tuple[str, str]] = [
-    ("Tiêu chuẩn · Kiểm chứng + Sandbox (Khuyên dùng)", "standard"),
-    ("Nhanh · 1 AI + Sandbox", "fast"),
-    ("Tranh luận 2 AI · Chặt chẽ nhất", "deep"),
-    ("Tự động · Chọn nhanh hoặc chặt", "auto"),
-    ("Không kiểm chứng (Baseline)", "baseline"),
+    ("Tiêu chuẩn (Khuyên dùng)", "standard"),
+    ("Nhanh · 1 AI", "fast"),
+    ("Tranh luận 2 AI", "deep"),
+    ("Tự động", "auto"),
+    ("Baseline", "baseline"),
 ]
 
 _CUSTOM_CSS = """
@@ -149,7 +149,7 @@ summary:focus-visible {
   padding: 4px 2px 16px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--cc-border);
-  animation: cc-fade-up 340ms var(--cc-ease) both;
+  animation: cc-fade-up 340ms var(--cc-ease) backwards;
 }
 
 .cc-brand-left {
@@ -228,6 +228,9 @@ summary:focus-visible {
 }
 
 .cc-composer {
+  position: relative;
+  z-index: 30;
+  overflow: visible !important;
   border: 1px solid var(--cc-border) !important;
   border-radius: 14px !important;
   padding: 12px 14px !important;
@@ -235,7 +238,7 @@ summary:focus-visible {
   box-shadow: var(--cc-shadow-sm) !important;
   gap: 10px !important;
   transition: border-color 180ms var(--cc-ease), box-shadow 220ms var(--cc-ease) !important;
-  animation: cc-fade-up 380ms var(--cc-ease) 40ms both;
+  animation: cc-fade-up 380ms var(--cc-ease) 40ms backwards;
 }
 
 .cc-composer:focus-within {
@@ -260,9 +263,48 @@ summary:focus-visible {
 .cc-composer-bar {
   align-items: center !important;
   justify-content: space-between !important;
+  flex-wrap: wrap !important;
   gap: 10px !important;
   padding-top: 10px;
   border-top: 1px solid var(--cc-border);
+}
+
+.cc-mode-radio {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+.cc-mode-radio .wrap {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+
+.cc-mode-radio label {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 6px 11px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--cc-border) !important;
+  background: var(--cc-surface-subtle) !important;
+  font-size: 0.79rem !important;
+  font-weight: 500 !important;
+  cursor: pointer !important;
+  transition: border-color 160ms var(--cc-ease), background-color 160ms var(--cc-ease), color 160ms var(--cc-ease) !important;
+}
+
+.cc-mode-radio label:hover {
+  border-color: var(--cc-accent) !important;
+}
+
+.cc-mode-radio label.selected,
+.cc-mode-radio label:has(input:checked) {
+  border-color: var(--cc-accent) !important;
+  background: var(--cc-accent-soft) !important;
+  color: var(--cc-accent) !important;
 }
 
 .cc-primary-btn button {
@@ -283,7 +325,7 @@ summary:focus-visible {
   gap: 8px !important;
   margin: 10px 0 12px !important;
   flex-wrap: wrap !important;
-  animation: cc-fade-up 400ms var(--cc-ease) 80ms both;
+  animation: cc-fade-up 400ms var(--cc-ease) 80ms backwards;
 }
 
 .cc-chip-btn {
@@ -303,6 +345,7 @@ summary:focus-visible {
 
 .cc-settings-acc,
 .cc-evidence-acc {
+  overflow: visible !important;
   border: 1px solid var(--cc-border) !important;
   border-radius: 12px !important;
   background: var(--cc-surface) !important;
@@ -545,7 +588,7 @@ summary:focus-visible {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -758,12 +801,14 @@ def build_demo() -> gr.Blocks:
                         ),
                     )
                     with gr.Row(elem_classes=["cc-composer-bar"]):
-                        mode_dd = gr.Dropdown(
+                        mode_dd = gr.Radio(
                             show_label=False,
                             container=False,
                             choices=_MODE_CHOICES,
                             value=str(default_preset["default_mode"]),
-                            scale=3,
+                            interactive=True,
+                            elem_classes=["cc-mode-radio"],
+                            scale=4,
                         )
                         ask_btn = gr.Button(
                             "Kiểm chứng",
@@ -801,6 +846,8 @@ def build_demo() -> gr.Blocks:
                         label="Nhà cung cấp (Provider)",
                         choices=_PROVIDER_CHOICES,
                         value="hf_local",
+                        interactive=True,
+                        filterable=False,
                     )
                     with gr.Row():
                         model_tb = gr.Textbox(
@@ -907,16 +954,18 @@ def build_demo() -> gr.Blocks:
                         placeholder="Nhập prompt để đối chiếu trực tiếp AI thường (Baseline) vs AI có kiểm chứng...",
                     )
                     with gr.Row(elem_classes=["cc-composer-bar"]):
-                        cmp_mode = gr.Dropdown(
+                        cmp_mode = gr.Radio(
                             show_label=False,
                             container=False,
                             choices=[
-                                ("Tiêu chuẩn · Sandbox + Critic", "standard"),
-                                ("Nhanh · Sandbox", "fast"),
-                                ("Tranh luận 2 AI · Chặt chẽ nhất", "deep"),
+                                ("Tiêu chuẩn", "standard"),
+                                ("Nhanh", "fast"),
+                                ("Tranh luận 2 AI", "deep"),
                             ],
                             value="standard",
-                            scale=3,
+                            interactive=True,
+                            elem_classes=["cc-mode-radio"],
+                            scale=4,
                         )
                         cmp_btn = gr.Button(
                             "So sánh",
