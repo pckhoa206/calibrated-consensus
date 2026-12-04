@@ -916,55 +916,72 @@
       }
     }
 
-    .card {
-      flex: 1;
-      min-inline-size: 0;
+    .compare-grid .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 16px 18px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card {
+      flex: 1;
+      min-inline-size: 0;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      padding: 2px 0;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      box-shadow: var(--shadow-sm);
+      gap: 13px;
       opacity: 1;
       translate: 0 0;
-      transition: opacity 0.34s ease, translate 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: opacity 0.32s ease, translate 0.32s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     @starting-style {
       .card {
         opacity: 0;
-        translate: 0 14px;
+        translate: 0 12px;
       }
     }
 
-    .card-header {
+    /* Single compact Verdict Strip (replaces header + stacked meter + boxes) */
+    .verdict-strip {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding-block-end: 10px;
+      gap: 8px 14px;
+      padding-block-end: 8px;
       border-block-end: 1px solid var(--border);
     }
 
-    .card-title-group {
+    .verdict-primary {
       display: flex;
-      align-items: center;
-      gap: 8px;
       flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      min-inline-size: 0;
     }
 
-    .badge {
+    .verdict-pill {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      font-size: 0.74rem;
-      font-weight: 700;
-      padding: 4px 10px;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 650;
+      padding: 3px 10px 3px 8px;
       border-radius: 999px;
       border: 1px solid transparent;
+    }
+
+    .verdict-dot {
+      inline-size: 7px;
+      block-size: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
     }
 
     .badge-verified {
@@ -985,71 +1002,113 @@
       border-color: var(--bad-bd);
     }
 
-    .mode-chip {
+    .mini-meter {
+      inline-size: 44px;
+      block-size: 4px;
+      border-radius: 999px;
+      background: var(--surface-3);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .mini-meter-fill {
+      inline-size: 100%;
+      block-size: 100%;
+      border-radius: 999px;
+      transform-origin: left;
+      transform: scaleX(var(--conf-ratio, 0));
+      transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @starting-style {
+      .mini-meter-fill {
+        transform: scaleX(0);
+      }
+    }
+
+    .inline-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       font-size: 0.74rem;
+      font-weight: 550;
+      color: var(--muted);
+    }
+
+    .inline-tag.is-ok {
+      color: var(--ok-fg);
+    }
+
+    .inline-tag.is-bad {
+      color: var(--bad-fg);
+    }
+
+    .inline-tag-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--warn-bd);
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      font-size: 0.73rem;
       font-weight: 600;
-      padding: 3px 9px;
-      border-radius: 7px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: filter 0.15s ease;
+    }
+
+    .inline-tag-btn:hover {
+      filter: brightness(0.96);
+    }
+
+    .mode-chip {
+      font-size: 0.73rem;
+      font-weight: 600;
       color: var(--muted);
     }
 
     .telemetry-row {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 10px;
       font-size: 0.75rem;
       color: var(--muted);
+      font-variant-numeric: tabular-nums;
     }
 
-    /* Animated Confidence Meter (compositor scaleX) */
-    .conf-meter {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 0.79rem;
+    /* Quiet left-accent inline note (no boxed wall) */
+    .disagreement-note {
+      border-inline-start: 2.5px solid var(--warn-fg);
+      padding: 3px 0 3px 12px;
+      font-size: 0.83rem;
+      color: var(--muted);
+      line-height: 1.5;
     }
 
-    .conf-track {
-      flex: 1;
-      block-size: 7px;
-      background: var(--surface-2);
-      border-radius: 999px;
-      overflow: hidden;
+    .disagreement-note-title {
+      color: var(--warn-fg);
+      font-weight: 600;
+      margin-inline-end: 6px;
     }
 
-    .conf-fill {
-      inline-size: 100%;
-      block-size: 100%;
-      border-radius: 999px;
-      transform-origin: left;
-      transform: scaleX(var(--conf-ratio, 0));
-      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    @starting-style {
-      .conf-fill {
-        transform: scaleX(0);
-      }
+    .disagreement-note ul {
+      margin: 4px 0 0 16px;
+      padding: 0;
     }
 
     .disagreement-box {
       padding: 10px 13px;
       border-radius: var(--radius-sm);
-      background: var(--warn-bg);
-      border: 1px solid var(--warn-bd);
-      color: var(--warn-fg);
+      background: var(--bad-bg);
+      border: 1px solid var(--bad-bd);
+      color: var(--bad-fg);
       font-size: 0.84rem;
     }
 
-    .disagreement-box ul {
-      margin: 4px 0 0 18px;
-      padding: 0;
-    }
-
     .answer-text {
-      font-size: 0.94rem;
+      font-size: 0.95rem;
       overflow-wrap: anywhere;
       display: flex;
       flex-direction: column;
@@ -1085,10 +1144,10 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 7px 12px;
+      padding: 6px 12px;
       background: var(--surface-2);
       border-block-end: 1px solid var(--border);
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       font-weight: 600;
       color: var(--muted);
     }
@@ -1102,100 +1161,173 @@
       line-height: 1.5;
     }
 
-    .untested-box {
-      font-size: 0.8rem;
-      color: var(--muted);
-      background: var(--surface-2);
-      padding: 9px 12px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border);
-    }
-
-    /* Native Accordion (<details>/<summary>) per Modern Web Guidance */
-    .accordion {
+    /* Unified Evidence & Verification Drawer */
+    .card-footer-meta {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 8px;
+      padding-block-start: 4px;
     }
 
-    .accordion details {
-      border: 1px solid var(--border);
+    .inspect-drawer {
       border-radius: var(--radius-sm);
-      background: var(--surface-2);
+      background: transparent;
     }
 
-    .accordion summary {
+    .inspect-drawer summary {
       list-style: none;
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 0.5ch;
-      padding: 8px 11px;
-      font-size: 0.81rem;
-      font-weight: 600;
+      gap: 7px;
+      padding: 5px 10px 5px 6px;
+      border-radius: 8px;
+      font-size: 0.79rem;
+      font-weight: 550;
+      color: var(--muted);
       cursor: pointer;
+      user-select: none;
+      transition: background 0.15s ease, color 0.15s ease;
     }
 
-    .accordion summary::-webkit-details-marker {
+    .inspect-drawer summary:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .inspect-drawer summary::-webkit-details-marker {
       display: none;
     }
 
-    .accordion summary::before {
+    .inspect-drawer summary::before {
       content: "";
-      inline-size: 1em;
-      block-size: 1em;
+      inline-size: 14px;
+      block-size: 14px;
       flex-shrink: 0;
       background-color: currentColor;
       mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='currentColor'%3E%3Cpath fill-rule='evenodd' d='M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z' clip-rule='evenodd'/%3E%3C/svg%3E") no-repeat center / contain;
       rotate: -90deg;
     }
 
-    .accordion details[open] > summary::before {
+    .inspect-drawer[open] > summary::before {
       rotate: 0deg;
     }
 
-    .accordion details::details-content {
+    .inspect-drawer::details-content {
       interpolate-size: allow-keywords;
       overflow: clip;
       contain: layout;
     }
 
-    .accordion details:not([open])::details-content {
+    .inspect-drawer:not([open])::details-content {
       block-size: 0;
     }
 
     @media (prefers-reduced-motion: no-preference) {
-      .accordion summary::before {
+      .inspect-drawer summary::before {
         transition: rotate 0.2s;
       }
-      .accordion details::details-content {
+      .inspect-drawer::details-content {
         transition: block-size, content-visibility, display;
-        transition-duration: 0.25s;
+        transition-duration: 0.24s;
         transition-timing-function: ease-in-out;
         transition-behavior: allow-discrete;
       }
     }
 
-    .details-body {
-      padding: 0 12px 10px;
-      font-size: 0.8rem;
+    .drawer-body {
+      margin-block-start: 6px;
+      padding: 10px 14px;
+      border-inline-start: 2px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 10px;
+      font-size: 0.8rem;
     }
 
-    .claim-item {
-      padding: 7px 10px;
-      border-radius: 7px;
-      background: var(--surface);
+    .drawer-section {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .drawer-section + .drawer-section {
+      padding-block-start: 9px;
+      border-block-start: 1px solid var(--border);
+    }
+
+    .drawer-heading {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .drawer-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      line-height: 1.45;
+    }
+
+    .drawer-dot {
+      inline-size: 6px;
+      block-size: 6px;
+      border-radius: 50%;
+      margin-block-start: 6px;
+      flex-shrink: 0;
+      background: var(--muted);
+    }
+
+    .drawer-dot.is-verified {
+      background: var(--ok-fg);
+    }
+
+    .drawer-dot.is-disputed {
+      background: var(--bad-fg);
+    }
+
+    .drawer-muted {
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .drawer-pre {
+      margin-block-start: 4px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--surface-code);
       border: 1px solid var(--border);
+      font-size: 0.77rem;
     }
 
-    .feedback-row {
+    .card-actions {
       display: flex;
       gap: 8px;
       align-items: center;
       flex-wrap: wrap;
-      padding-block-start: 2px;
+    }
+
+    .btn-ghost {
+      padding: 4px 8px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 500;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .btn-ghost:disabled {
+      opacity: 0.65;
+      cursor: default;
     }
 
     /* Animated Verification Stepper (Loading State with entry/exit support) */
@@ -1473,8 +1605,11 @@
       .loading-card:where([hidden], [data-closing]) {
         translate: none;
       }
-      .conf-fill {
+      .mini-meter-fill {
         transition-duration: 0.1s;
+      }
+      .inspect-drawer::details-content {
+        transition-duration: 0.01s;
       }
       .sidebar,
       .app-shell {
@@ -1635,11 +1770,11 @@
       <div class="control-group">
         <label class="control-label" for="mode-select">Chế độ kiểm chứng</label>
         <select id="mode-select">
-          <option value="auto">Auto (Tự chọn Fast / Deep · FR-05)</option>
-          <option value="deep" selected>Deep Debate (2–3× · Khuyên dùng)</option>
-          <option value="standard">Standard Consensus (2×)</option>
-          <option value="fast">Fast Verified (1× · Dưới 5s)</option>
-          <option value="baseline">Single-Agent Baseline (1× · Không kiểm chứng)</option>
+          <option value="auto">Tự động (Nhanh / Tranh luận)</option>
+          <option value="deep" selected>Tranh luận 2 AI (Khuyên dùng)</option>
+          <option value="standard">Tiêu chuẩn (Sandbox + Critic)</option>
+          <option value="fast">Nhanh (1 AI + Sandbox)</option>
+          <option value="baseline">Baseline (Không kiểm chứng)</option>
         </select>
         <div class="mode-hint" id="mode-hint">
           Độc lập 2 model + Sandbox Cross-Testing + Trọng tài Lượt 3 khi bất đồng.
@@ -1690,7 +1825,7 @@
       </label>
 
       <label class="toggle-row">
-        <span>Cho phép lưu phản hồi (FR-14)</span>
+        <span>Cho phép lưu phản hồi</span>
         <input type="checkbox" id="feedback-toggle" checked>
       </label>
 
@@ -1799,7 +1934,7 @@
 
   <script>
     const MODE_HINTS = {
-      auto: "Tự chọn Fast cho câu hỏi ngắn hoặc Deep Debate cho bài code/phức tạp (FR-05).",
+      auto: "Tự chọn Nhanh cho câu hỏi ngắn hoặc Tranh luận 2 AI cho bài code/phức tạp.",
       deep: "Độc lập 2 model + Sandbox Cross-Testing + Trọng tài Lượt 3 khi bất đồng (2–3×).",
       standard: "Generator → Sandbox/API Inspector → Critic kiểm tra lỗi (1–2×).",
       fast: "Kiểm chứng nhanh với API Inspector + Sandbox + 1 lượt model (< 5s).",
@@ -1815,9 +1950,9 @@
     };
 
     const CONF_META = {
-      verified: { label: "ĐÃ XÁC MINH", cls: "badge-verified", color: "var(--ok-fg)" },
-      partial: { label: "MỘT PHẦN", cls: "badge-partial", color: "var(--warn-fg)" },
-      unverified: { label: "CHƯA XÁC MINH", cls: "badge-unverified", color: "var(--bad-fg)" }
+      verified: { label: "Tin cậy cao", cls: "badge-verified", color: "var(--ok-fg)" },
+      partial: { label: "Cần xem lại", cls: "badge-partial", color: "var(--warn-fg)" },
+      unverified: { label: "Chưa đáng tin", cls: "badge-unverified", color: "var(--bad-fg)" }
     };
 
     const VALID_MODES = new Set(["auto", "deep", "standard", "fast", "baseline"]);
@@ -2534,14 +2669,44 @@
       return container;
     }
 
-    function makeAccordionItem(summaryText, bodyNodes, openByDefault = false) {
-      const details = document.createElement("details");
-      if (openByDefault) details.open = true;
-      const summary = el("summary", "", summaryText);
-      const body = el("div", "details-body");
-      for (const n of bodyNodes) body.appendChild(n);
-      details.append(summary, body);
-      return details;
+    function cleanAnswerProse(answer, hasCode) {
+      let text = String(answer || "").trim();
+      text = text.replace(/^(?:AGREES|DISAGREEMENTS|UNTESTED)\s*:.*(?:\r?\n|$)/gim, "").trim();
+      if (hasCode) {
+        text = text.replace(/```(?:[A-Za-z0-9_-]*)\s*\n[\s\S]*?(?:```|$)/g, "");
+        text = text.replace(/\n{3,}/g, "\n\n").trim();
+      }
+      return text;
+    }
+
+    function humanizeDisagreement(rawText) {
+      const text = String(rawText || "").trim();
+      const map = {
+        "Round 1 cross-testing: Agent A failed sandbox while Agent B passed.":
+          "Agent A chạy lỗi Sandbox, đã chọn lời giải của Agent B vượt qua kiểm thử.",
+        "Round 1 cross-testing: Agent B failed sandbox while Agent A passed.":
+          "Agent B chạy lỗi Sandbox, đã chọn lời giải của Agent A vượt qua kiểm thử.",
+        "Round 1 cross-testing failed to reach consensus; resolved via Round 3 Referee.":
+          "2 Agent chưa thống nhất khi kiểm thử chéo, đã tổng hợp qua Trọng tài.",
+        "Agent A and Agent B disagreed in Round 1 independent answers.":
+          "2 Agent đưa ra kết quả khác nhau ở lượt đầu, đã đối chiếu qua Trọng tài.",
+        "Critic disagreed with Generator's initial answer.":
+          "Agent phản biện chưa đồng tình với câu trả lời ban đầu của Agent sinh lời giải.",
+        "Critic flagged potential logic or edge-case issues.":
+          "Agent phản biện cảnh báo có thể còn thiếu trường hợp biên hoặc lỗi logic.",
+        "Critic proposed revised code that failed sandbox; kept Generator code.":
+          "Code sửa do Agent phản biện đề xuất bị lỗi Sandbox nên giữ lại bản chạy đạt.",
+        "Referee code passed Agent B's tests but conflicted with Agent A's self-tests.":
+          "Code của Trọng tài qua được test của Agent B nhưng xung đột với test của Agent A.",
+      };
+      return map[text] || text;
+    }
+
+    function addDrawerSection(parent, headingText) {
+      const sec = el("div", "drawer-section");
+      sec.appendChild(el("div", "drawer-heading", headingText));
+      parent.appendChild(sec);
+      return sec;
     }
 
     function renderResponseCard(titleLabel, resp, metaCtx) {
@@ -2549,11 +2714,9 @@
       const confInfo = CONF_META[resp.confidence] || CONF_META.unverified;
       const ratio = Math.min(Math.max(resp.confidence_score ?? 0, 0), 1);
       const pct = Math.round(ratio * 100);
-
-      const header = el("div", "card-header");
-      const titleGrp = el("div", "card-title-group");
-      titleGrp.appendChild(el("span", "mode-chip", titleLabel));
-      titleGrp.appendChild(el("span", `badge ${confInfo.cls}`, `${confInfo.label} · ${pct}%`));
+      const disagreements = Array.isArray(resp.disagreements) ? resp.disagreements.filter(Boolean) : [];
+      const claims = Array.isArray(resp.claims) ? resp.claims : [];
+      const untested = Array.isArray(resp.untested_areas) ? resp.untested_areas.filter(Boolean) : [];
 
       const totalTokens = (resp.usage || []).reduce(
         (acc, u) => acc + (u.prompt_tokens || 0) + (u.completion_tokens || 0),
@@ -2563,34 +2726,65 @@
       const latencySec = (latencyMs / 1000).toFixed(2);
       const calls = (resp.usage || []).length;
 
-      const telemetry = el("div", "telemetry-row");
-      telemetry.appendChild(el("span", "", `${latencySec}s`));
-      telemetry.appendChild(el("span", "", `${totalTokens} tokens · ${calls} calls`));
-      header.append(titleGrp, telemetry);
-      card.appendChild(header);
+      // 1. Single compact top verdict strip
+      const strip = el("div", "verdict-strip");
+      const primary = el("div", "verdict-primary");
 
-      const meter = el("div", "conf-meter");
-      const track = el("div", "conf-track");
-      const fill = el("div", "conf-fill");
+      const pill = el("span", `verdict-pill ${confInfo.cls}`);
+      pill.append(el("span", "verdict-dot"), document.createTextNode(`${confInfo.label} · ${pct}%`));
+
+      const meter = el("div", "mini-meter");
+      meter.setAttribute("aria-hidden", "true");
+      const fill = el("div", "mini-meter-fill");
       fill.style.setProperty("--conf-ratio", String(ratio));
       fill.style.background = confInfo.color;
-      track.appendChild(fill);
-      meter.append(el("span", "", "Độ tin cậy:"), track, el("strong", "", `${pct}%`));
-      card.appendChild(meter);
+      meter.appendChild(fill);
+      pill.appendChild(meter);
+      primary.appendChild(pill);
 
-      if (Array.isArray(resp.disagreements) && resp.disagreements.length > 0) {
-        const dBox = el("div", "disagreement-box");
-        dBox.appendChild(el("strong", "", "Điểm bất đồng giữa các agent:"));
-        const ul = document.createElement("ul");
-        for (const item of resp.disagreements) {
-          ul.appendChild(el("li", "", item));
-        }
-        dBox.appendChild(ul);
-        card.appendChild(dBox);
+      if (resp.execution_result) {
+        const ex = resp.execution_result;
+        const sbTag = el(
+          "span",
+          `inline-tag ${ex.passed ? "is-ok" : "is-bad"}`,
+          ex.passed
+            ? `Sandbox ✓ ${(ex.duration_ms || 0).toFixed(0)}ms`
+            : `Sandbox ✕ lỗi (exit ${ex.exit_code})`
+        );
+        primary.appendChild(sbTag);
       }
 
-      card.appendChild(renderRichText(resp.answer || ""));
+      let drawerEl = null;
+      if (disagreements.length > 0) {
+        const disBtn = el(
+          "button",
+          "inline-tag-btn",
+          disagreements.length === 1 ? "Có bất đồng" : `${disagreements.length} bất đồng`
+        );
+        disBtn.type = "button";
+        disBtn.addEventListener("click", () => {
+          if (drawerEl) {
+            drawerEl.open = true;
+            drawerEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        });
+        primary.appendChild(disBtn);
+      }
 
+      primary.appendChild(el("span", "mode-chip", titleLabel));
+
+      const telemetry = el("div", "telemetry-row");
+      telemetry.appendChild(el("span", "", `${latencySec}s · ${calls} lượt`));
+      strip.append(primary, telemetry);
+      card.appendChild(strip);
+
+      // 2. Clean prose answer (without duplicated fenced blocks or raw Critic tags)
+      const cleanedProse = cleanAnswerProse(resp.answer || "", Boolean(resp.code));
+      if (cleanedProse) {
+        card.appendChild(renderRichText(cleanedProse));
+      }
+
+      // 3. Clean Python code block
       if (resp.code) {
         const codeWrap = el("div", "code-wrap");
         const bar = el("div", "code-bar");
@@ -2613,60 +2807,121 @@
         card.appendChild(codeWrap);
       }
 
-      if (Array.isArray(resp.untested_areas) && resp.untested_areas.length > 0) {
-        card.appendChild(
-          el("div", "untested-box", `Chưa kiểm tra: ${resp.untested_areas.join(" • ")}`)
-        );
-      }
-
-      const accordion = el("section", "accordion");
-      accordion.setAttribute("aria-label", "Chi tiết kiểm chứng");
-
-      if (Array.isArray(resp.claims) && resp.claims.length > 0) {
-        const claimNodes = resp.claims.map((c) => {
-          const item = el("div", "claim-item");
-          item.appendChild(el("strong", "", `[${String(c.status).toUpperCase()}] `));
-          item.appendChild(document.createTextNode(c.text));
-          if (c.source) {
-            item.appendChild(el("div", "telemetry-row", `Nguồn: ${c.source}`));
+      // 4. Quiet inline disagreement summary (positioned cleanly after main content)
+      if (disagreements.length > 0) {
+        const note = el("div", "disagreement-note");
+        note.appendChild(el("span", "disagreement-note-title", "Lưu ý bất đồng:"));
+        if (disagreements.length === 1) {
+          note.appendChild(document.createTextNode(humanizeDisagreement(disagreements[0])));
+        } else {
+          const ul = document.createElement("ul");
+          for (const item of disagreements) {
+            ul.appendChild(el("li", "", humanizeDisagreement(item)));
           }
-          return item;
-        });
-        accordion.appendChild(makeAccordionItem(`Bằng chứng & Nguồn (${resp.claims.length})`, claimNodes));
-      }
-
-      if (resp.execution_result) {
-        const ex = resp.execution_result;
-        const exStatus = ex.passed ? "PASSED" : `FAILED (exit=${ex.exit_code})`;
-        const sbNodes = [
-          el("div", "", `Trạng thái: ${exStatus} (${(ex.duration_ms || 0).toFixed(0)} ms)`),
-        ];
-        if (ex.stdout) {
-          const preOut = document.createElement("pre");
-          preOut.textContent = `stdout:\n${ex.stdout}`;
-          sbNodes.push(preOut);
+          note.appendChild(ul);
         }
-        if (ex.stderr) {
-          const preErr = document.createElement("pre");
-          preErr.textContent = `stderr:\n${ex.stderr}`;
-          sbNodes.push(preErr);
+        card.appendChild(note);
+      }
+
+      // 5. Unified footer: ONE collapsible details drawer + quiet report link
+      const footerMeta = el("div", "card-footer-meta");
+      const hasDetails =
+        Boolean(resp.execution_result) ||
+        claims.length > 0 ||
+        disagreements.length > 0 ||
+        untested.length > 0 ||
+        Boolean(resp.verification_summary);
+
+      if (hasDetails) {
+        drawerEl = document.createElement("details");
+        drawerEl.className = "inspect-drawer";
+        if (resp.execution_result && !resp.execution_result.passed) {
+          drawerEl.open = true;
         }
-        accordion.appendChild(makeAccordionItem(`Kết quả Sandbox: ${exStatus}`, sbNodes));
+
+        const summaryBits = ["Chi tiết kiểm chứng"];
+        if (resp.execution_result) {
+          summaryBits.push(resp.execution_result.passed ? "Sandbox đạt" : "Sandbox lỗi");
+        }
+        if (claims.length > 0) {
+          summaryBits.push(`${claims.length} bằng chứng`);
+        }
+        if (totalTokens > 0) {
+          summaryBits.push(`${totalTokens} tokens`);
+        }
+        drawerEl.appendChild(el("summary", "", summaryBits.join(" · ")));
+
+        const body = el("div", "drawer-body");
+
+        if (resp.execution_result) {
+          const ex = resp.execution_result;
+          const exStatus = ex.passed ? "Đạt (PASS)" : `Lỗi (exit=${ex.exit_code})`;
+          const sbSec = addDrawerSection(body, `Sandbox Python · ${exStatus} (${(ex.duration_ms || 0).toFixed(0)} ms)`);
+          if (ex.stdout) {
+            const preOut = el("pre", "drawer-pre");
+            preOut.textContent = `stdout:\n${ex.stdout}`;
+            sbSec.appendChild(preOut);
+          }
+          if (ex.stderr) {
+            const preErr = el("pre", "drawer-pre");
+            preErr.textContent = `stderr:\n${ex.stderr}`;
+            sbSec.appendChild(preErr);
+          }
+        }
+
+        if (disagreements.length > 0) {
+          const disSec = addDrawerSection(body, `Bất đồng giữa các Agent (${disagreements.length})`);
+          for (const item of disagreements) {
+            const row = el("div", "drawer-row");
+            row.appendChild(el("span", "drawer-dot"));
+            const textWrap = el("div", "");
+            textWrap.appendChild(el("div", "", humanizeDisagreement(item)));
+            if (humanizeDisagreement(item) !== item) {
+              textWrap.appendChild(el("div", "drawer-muted", item));
+            }
+            row.appendChild(textWrap);
+            disSec.appendChild(row);
+          }
+        }
+
+        if (claims.length > 0) {
+          const clSec = addDrawerSection(body, `Bằng chứng & API Inspector (${claims.length})`);
+          for (const c of claims) {
+            const row = el("div", "drawer-row");
+            const dotCls =
+              c.status === "verified"
+                ? "drawer-dot is-verified"
+                : c.status === "disputed"
+                ? "drawer-dot is-disputed"
+                : "drawer-dot";
+            row.appendChild(el("span", dotCls));
+            const txt = el("div", "");
+            txt.appendChild(document.createTextNode(c.text));
+            if (c.source) {
+              txt.appendChild(el("div", "drawer-muted", c.source));
+            }
+            row.appendChild(txt);
+            clSec.appendChild(row);
+          }
+        }
+
+        if (untested.length > 0) {
+          const unSec = addDrawerSection(body, "Phạm vi chưa kiểm tra");
+          unSec.appendChild(el("div", "drawer-muted", untested.join(" · ")));
+        }
+
+        if (resp.verification_summary) {
+          const sumSec = addDrawerSection(body, "Tóm tắt kỹ thuật");
+          sumSec.appendChild(el("div", "drawer-muted", resp.verification_summary));
+        }
+
+        drawerEl.appendChild(body);
+        footerMeta.appendChild(drawerEl);
       }
 
-      if (resp.verification_summary) {
-        accordion.appendChild(
-          makeAccordionItem("Tóm tắt quy trình kiểm chứng", [el("div", "", resp.verification_summary)])
-        );
-      }
-
-      if (accordion.children.length > 0) {
-        card.appendChild(accordion);
-      }
-
-      // Error reporting (FR-09 & FR-14)
-      const fbRow = el("div", "feedback-row");
-      const fbBtn = el("button", "btn", "Báo câu trả lời sai");
+      // Quiet Error Reporting (FR-09 & FR-14)
+      const fbRow = el("div", "card-actions");
+      const fbBtn = el("button", "btn-ghost", "Báo câu trả lời sai");
       fbBtn.type = "button";
       const fbInput = document.createElement("input");
       fbInput.type = "text";
@@ -2686,7 +2941,7 @@
 
       fbSend.addEventListener("click", async () => {
         if (!feedbackToggle.checked) {
-          fbBtn.textContent = "Đã tắt lưu phản hồi (FR-14)";
+          fbBtn.textContent = "Đã tắt lưu phản hồi";
           fbBtn.disabled = true;
           return;
         }
@@ -2716,7 +2971,8 @@
       });
 
       fbRow.append(fbBtn, fbInput, fbSend);
-      card.appendChild(fbRow);
+      footerMeta.appendChild(fbRow);
+      card.appendChild(footerMeta);
       return card;
     }
 
