@@ -97,7 +97,7 @@
 
     .app-shell {
       display: grid;
-      grid-template-columns: 288px 1fr;
+      grid-template-columns: 252px 1fr;
       block-size: 100dvh;
       transition: grid-template-columns 0.28s cubic-bezier(0.22, 1, 0.36, 1);
     }
@@ -121,10 +121,10 @@
     .sidebar {
       background: var(--surface);
       border-inline-end: 1px solid var(--border);
-      padding: 18px 16px;
+      padding: 16px 14px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 12px;
       overflow-y: auto;
       overflow-x: hidden;
       min-inline-size: 0;
@@ -444,23 +444,70 @@
       line-height: 1.45;
     }
 
-    /* Modern pill switch */
+    /* Compact borderless toggles + collapsible Provider drawer */
     .toggle-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 9px 11px;
-      border-radius: var(--radius-sm);
-      background: var(--surface-2);
-      border: 1px solid var(--border);
+      padding: 7px 6px;
+      border-radius: 8px;
+      background: transparent;
+      border: none;
       font-size: 0.82rem;
       cursor: pointer;
-      transition: border-color 0.15s ease;
+      transition: background 0.15s ease;
     }
 
     .toggle-row:hover {
-      border-color: var(--border-strong);
+      background: var(--surface-2);
+    }
+
+    .sidebar-drawer {
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      padding: 2px 10px;
+    }
+
+    .sidebar-drawer summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 0;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .sidebar-drawer summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .sidebar-drawer summary::after {
+      content: "";
+      inline-size: 14px;
+      block-size: 14px;
+      flex-shrink: 0;
+      background-color: var(--muted);
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='currentColor'%3E%3Cpath fill-rule='evenodd' d='M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z' clip-rule='evenodd'/%3E%3C/svg%3E") no-repeat center / contain;
+      transition: rotate 0.2s ease;
+    }
+
+    .sidebar-drawer[open] summary::after {
+      rotate: 180deg;
+    }
+
+    .sidebar-drawer-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 4px 0 10px;
+      border-block-start: 1px solid var(--border);
     }
 
     .toggle-row input[type="checkbox"] {
@@ -1495,10 +1542,10 @@
       font-weight: 600;
     }
 
-    /* Floating Pill Composer */
+    /* Claude / ChatGPT-style Pill Composer with Inline Mode & Model Pickers */
     .composer-dock {
-      padding: 8px 20px 18px;
-      background: linear-gradient(to top, var(--bg) 72%, transparent);
+      padding: 6px 20px 14px;
+      background: linear-gradient(to top, var(--bg) 74%, transparent);
     }
 
     .composer-shell {
@@ -1506,12 +1553,12 @@
       margin-inline: auto;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 22px;
-      padding: 10px 12px 10px 18px;
+      border-radius: 20px;
+      padding: 12px 14px 10px 16px;
       box-shadow: var(--shadow-md);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 8px;
       transition: border-color 0.2s ease, box-shadow 0.2s ease;
     }
 
@@ -1520,30 +1567,98 @@
       box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-md);
     }
 
-    .composer-row {
-      display: flex;
-      align-items: flex-end;
-      gap: 10px;
-    }
-
     .composer-shell textarea {
       field-sizing: content;
       width: 100%;
       height: auto;
-      min-block-size: 1.6lh;
+      min-block-size: 1.7lh;
       max-block-size: 8lh;
       border: none;
       background: transparent;
       resize: none;
-      font-size: 0.95rem;
-      line-height: 1.5;
-      padding-block: 4px;
+      font-size: 0.96rem;
+      line-height: 1.52;
+      padding: 2px 0;
       outline: none;
     }
 
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-block-start: 6px;
+      border-block-start: 1px solid var(--border);
+    }
+
+    .composer-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-inline-size: 0;
+      flex: 1;
+    }
+
+    .composer-pill-select {
+      inline-size: auto !important;
+      max-inline-size: 190px;
+      padding: 4px 10px !important;
+      border-radius: 999px !important;
+      border: 1px solid var(--border) !important;
+      background: var(--surface-2) !important;
+      font-size: 0.77rem !important;
+      font-weight: 600 !important;
+      cursor: pointer;
+    }
+
+    .composer-pill-select:hover {
+      border-color: var(--border-strong) !important;
+    }
+
+    .composer-pill-model {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      transition: border-color 0.15s ease;
+    }
+
+    .composer-pill-model:hover {
+      border-color: var(--border-strong);
+    }
+
+    .composer-pill-tag {
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      user-select: none;
+    }
+
+    .composer-pill-model select,
+    .composer-pill-model input[type="text"] {
+      inline-size: auto !important;
+      max-inline-size: 150px;
+      padding: 2px 2px !important;
+      border: none !important;
+      background: transparent !important;
+      font-size: 0.76rem !important;
+      font-weight: 500;
+      outline: none;
+    }
+
+    .composer-pill-model select {
+      cursor: pointer;
+    }
+
     .send-circle {
-      inline-size: 38px;
-      block-size: 38px;
+      inline-size: 35px;
+      block-size: 35px;
       border-radius: 50%;
       border: none;
       display: grid;
@@ -1571,25 +1686,27 @@
       box-shadow: none;
     }
 
-    .composer-meta {
+    .composer-caption {
+      max-inline-size: 840px;
+      margin: 6px auto 0;
+      padding-inline: 8px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      font-size: 0.73rem;
+      gap: 6px 12px;
+      font-size: 0.72rem;
       color: var(--muted);
     }
 
-    .quick-mode-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      font-weight: 600;
-      color: var(--text);
+    @media (max-width: 640px) {
+      .composer-dock {
+        padding: 6px 12px 12px;
+      }
+      .composer-pill-model select,
+      .composer-pill-model input[type="text"] {
+        max-inline-size: 115px;
+      }
     }
 
     /* Reduced Motion Preferences (Modern Web Guidance) */
@@ -1671,161 +1788,114 @@
         <span class="calibrator-pill" id="calibrator-pill">Learned Calibrator ON</span>
       </div>
 
-      <div class="control-group">
-        <label class="control-label" for="providerSelect">Nhà cung cấp (Provider)</label>
-        <select id="providerSelect" name="provider">
-          <option value="ollama">Built-in / Local Ollama</option>
-          <option value="openrouter">OpenRouter (BYOK)</option>
-          <option value="groq">Groq (BYOK)</option>
-          <option value="gemini">Google Gemini (BYOK)</option>
-          <option value="openai_compatible">Custom OpenAI-Compatible (BYOK)</option>
-        </select>
-      </div>
+      <details class="sidebar-drawer" id="provider-drawer">
+        <summary>Nhà cung cấp &amp; BYOK</summary>
+        <div class="sidebar-drawer-body">
+          <div class="control-group">
+            <label class="control-label" for="providerSelect">Provider</label>
+            <select id="providerSelect" name="provider">
+              <option value="ollama">Built-in / Local Ollama</option>
+              <option value="openrouter">OpenRouter (BYOK)</option>
+              <option value="groq">Groq (BYOK)</option>
+              <option value="gemini">Google Gemini (BYOK)</option>
+              <option value="openai_compatible">Custom OpenAI-Compatible (BYOK)</option>
+            </select>
+          </div>
 
-      <div class="byok-panel" id="byok-section" hidden>
-        <div class="control-group">
-          <label class="control-label" for="apiKeyInput">
-            API Key <span aria-hidden="true">*</span>
-          </label>
-          <div class="input-action-wrap">
-            <input
-              type="password"
-              id="apiKeyInput"
-              name="api_key"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-              placeholder="Nhập API key..."
-              aria-invalid="false"
-              aria-describedby="api-key-privacy-note"
-            >
-            <button
-              type="button"
-              id="toggle-api-key-btn"
-              class="input-icon-btn"
-              aria-pressed="false"
-              aria-label="Hiện API key"
-              aria-describedby="toggle-api-key-warning"
-              title="Hiện/ẩn API key"
-            >
-              <svg id="icon-eye-show" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
-                <circle cx="12" cy="12" r="3"/>
-              </svg>
-              <svg id="icon-eye-hide" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-                <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
-                <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/>
-                <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/>
-                <line x1="2" x2="22" y1="2" y2="22"/>
-              </svg>
-            </button>
-            <button
-              type="button"
-              id="clear-api-key-btn"
-              class="input-icon-btn"
-              aria-label="Xóa API key"
-              title="Xóa API key"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M18 6 6 18"/>
-                <path d="m6 6 12 12"/>
-              </svg>
-            </button>
-          </div>
-          <span id="toggle-api-key-warning" class="visually-hidden">
-            Cảnh báo: sẽ hiển thị API key trên màn hình.
-          </span>
-          <div id="api-key-error" class="field-error" hidden>
-            <span role="img" aria-label="Lỗi">⚠</span>
-            <span id="api-key-error-text">Vui lòng nhập API key trước khi gửi yêu cầu BYOK.</span>
-          </div>
-          <div id="api-key-privacy-note" class="field-hint">
-            Chỉ lưu tạm trong <code>sessionStorage</code> trình duyệt, server không lưu.
+          <div class="byok-panel" id="byok-section" hidden>
+            <div class="control-group">
+              <label class="control-label" for="apiKeyInput">
+                API Key <span aria-hidden="true">*</span>
+              </label>
+              <div class="input-action-wrap">
+                <input
+                  type="password"
+                  id="apiKeyInput"
+                  name="api_key"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="Nhập API key..."
+                  aria-invalid="false"
+                  aria-describedby="api-key-privacy-note"
+                >
+                <button
+                  type="button"
+                  id="toggle-api-key-btn"
+                  class="input-icon-btn"
+                  aria-pressed="false"
+                  aria-label="Hiện API key"
+                  aria-describedby="toggle-api-key-warning"
+                  title="Hiện/ẩn API key"
+                >
+                  <svg id="icon-eye-show" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  <svg id="icon-eye-hide" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                    <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
+                    <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/>
+                    <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/>
+                    <line x1="2" x2="22" y1="2" y2="22"/>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  id="clear-api-key-btn"
+                  class="input-icon-btn"
+                  aria-label="Xóa API key"
+                  title="Xóa API key"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 6 6 18"/>
+                    <path d="m6 6 12 12"/>
+                  </svg>
+                </button>
+              </div>
+              <span id="toggle-api-key-warning" class="visually-hidden">
+                Cảnh báo: sẽ hiển thị API key trên màn hình.
+              </span>
+              <div id="api-key-error" class="field-error" hidden>
+                <span role="img" aria-label="Lỗi">⚠</span>
+                <span id="api-key-error-text">Vui lòng nhập API key trước khi gửi yêu cầu BYOK.</span>
+              </div>
+              <div id="api-key-privacy-note" class="field-hint">
+                Chỉ lưu tạm trong <code>sessionStorage</code> trình duyệt, server không lưu.
+              </div>
+            </div>
+
+            <div class="control-group" id="api-base-url-group" hidden>
+              <label class="control-label" for="apiBaseUrlInput">
+                Custom Base URL <span aria-hidden="true">*</span>
+              </label>
+              <input
+                type="url"
+                id="apiBaseUrlInput"
+                name="api_base_url"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="https://api.example.com/v1"
+                aria-invalid="false"
+              >
+              <div id="api-base-url-error" class="field-error" hidden>
+                <span role="img" aria-label="Lỗi">⚠</span>
+                <span id="api-base-url-error-text">Vui lòng nhập Custom Base URL hợp lệ (https://...).</span>
+              </div>
+            </div>
           </div>
         </div>
-
-        <div class="control-group" id="api-base-url-group" hidden>
-          <label class="control-label" for="apiBaseUrlInput">
-            Custom Base URL <span aria-hidden="true">*</span>
-          </label>
-          <input
-            type="url"
-            id="apiBaseUrlInput"
-            name="api_base_url"
-            autocomplete="off"
-            autocorrect="off"
-            autocapitalize="none"
-            spellcheck="false"
-            placeholder="https://api.example.com/v1"
-            aria-invalid="false"
-          >
-          <div id="api-base-url-error" class="field-error" hidden>
-            <span role="img" aria-label="Lỗi">⚠</span>
-            <span id="api-base-url-error-text">Vui lòng nhập Custom Base URL hợp lệ (https://...).</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="control-group">
-        <label class="control-label" for="mode-select">Chế độ kiểm chứng</label>
-        <select id="mode-select">
-          <option value="auto">Tự động (Nhanh / Tranh luận)</option>
-          <option value="deep" selected>Tranh luận 2 AI (Khuyên dùng)</option>
-          <option value="standard">Tiêu chuẩn (Sandbox + Critic)</option>
-          <option value="fast">Nhanh (1 AI + Sandbox)</option>
-          <option value="baseline">Baseline (Không kiểm chứng)</option>
-        </select>
-        <div class="mode-hint" id="mode-hint">
-          Độc lập 2 model + Sandbox Cross-Testing + Trọng tài Lượt 3 khi bất đồng.
-        </div>
-      </div>
-
-      <div class="control-group">
-        <label class="control-label" id="model-a-label" for="model-a-select">Agent A (Local Generator)</label>
-        <select id="model-a-select">
-          <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
-        </select>
-        <input
-          type="text"
-          id="model-a-input"
-          list="model-a-suggestions"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="none"
-          spellcheck="false"
-          placeholder="vd: openai/gpt-4o-mini"
-          hidden
-        >
-        <datalist id="model-a-suggestions"></datalist>
-      </div>
-
-      <div class="control-group" id="model-b-group">
-        <label class="control-label" id="model-b-label" for="model-b-select">Agent B / Trọng tài (Critic)</label>
-        <select id="model-b-select">
-          <option value="llama3.2:1b">llama3.2:1b</option>
-        </select>
-        <input
-          type="text"
-          id="model-b-input"
-          list="model-b-suggestions"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="none"
-          spellcheck="false"
-          placeholder="vd: google/gemini-2.0-flash-001"
-          hidden
-        >
-        <datalist id="model-b-suggestions"></datalist>
-      </div>
+      </details>
 
       <label class="toggle-row">
-        <span>So sánh Baseline vs. Consensus</span>
+        <span>So sánh Baseline</span>
         <input type="checkbox" id="compare-toggle">
       </label>
 
       <label class="toggle-row">
-        <span>Cho phép lưu phản hồi</span>
+        <span>Lưu phản hồi</span>
         <input type="checkbox" id="feedback-toggle" checked>
       </label>
 
@@ -1836,7 +1906,7 @@
 
       <div class="sidebar-footer">
         <div class="control-group">
-          <label class="control-label" for="theme-select">Giao diện (Theme)</label>
+          <label class="control-label" for="theme-select">Giao diện</label>
           <select id="theme-select">
             <option value="system">Hệ thống</option>
             <option value="light">Sáng (Light)</option>
@@ -1910,24 +1980,75 @@
       <div class="composer-dock">
         <form class="composer-shell" id="ask-form">
           <label for="prompt-input" class="visually-hidden">Nhập câu hỏi Python</label>
-          <div class="composer-row">
-            <textarea
-              id="prompt-input"
-              placeholder="Hỏi bất kỳ câu hỏi Python nào, hoặc thử bẫy API giả..."
-              rows="1"
-            ></textarea>
+          <textarea
+            id="prompt-input"
+            placeholder="Hỏi bất kỳ câu hỏi Python nào, hoặc thử bẫy API giả..."
+            rows="1"
+          ></textarea>
+
+          <div class="composer-toolbar">
+            <div class="composer-controls">
+              <select id="mode-select" class="composer-pill-select" aria-label="Chế độ kiểm chứng">
+                <option value="auto">Tự động</option>
+                <option value="deep" selected>Tranh luận 2 AI</option>
+                <option value="standard">Tiêu chuẩn</option>
+                <option value="fast">Nhanh · 1 AI</option>
+                <option value="baseline">Baseline</option>
+              </select>
+
+              <div class="composer-pill-model" title="Agent A (Generator)">
+                <label class="composer-pill-tag" id="model-a-label" for="model-a-select">A</label>
+                <select id="model-a-select" aria-label="Agent A Model">
+                  <option value="qwen2.5:1.5b">qwen2.5:1.5b</option>
+                </select>
+                <input
+                  type="text"
+                  id="model-a-input"
+                  list="model-a-suggestions"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="vd: openai/gpt-4o-mini"
+                  aria-label="Agent A Cloud Model"
+                  hidden
+                >
+                <datalist id="model-a-suggestions"></datalist>
+              </div>
+
+              <div class="composer-pill-model" id="model-b-group" title="Agent B / Trọng tài (Critic)">
+                <label class="composer-pill-tag" id="model-b-label" for="model-b-select">B</label>
+                <select id="model-b-select" aria-label="Agent B Critic Model">
+                  <option value="llama3.2:1b">llama3.2:1b</option>
+                </select>
+                <input
+                  type="text"
+                  id="model-b-input"
+                  list="model-b-suggestions"
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  placeholder="vd: google/gemini-2.0-flash-001"
+                  aria-label="Agent B Cloud Model"
+                  hidden
+                >
+                <datalist id="model-b-suggestions"></datalist>
+              </div>
+            </div>
+
             <button type="submit" class="send-circle" id="send-btn" aria-label="Gửi và kiểm chứng" title="Gửi và kiểm chứng">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 19V5"/>
                 <path d="m5 12 7-7 7 7"/>
               </svg>
             </button>
           </div>
-          <div class="composer-meta">
-            <span>Enter để gửi · Shift+Enter xuống dòng</span>
-            <span class="quick-mode-pill" id="quick-mode-chip">Chế độ: DEEP Debate</span>
-          </div>
         </form>
+        <div class="composer-caption">
+          <span id="mode-hint">Độc lập 2 model + Sandbox Cross-Testing + Trọng tài Lượt 3 khi bất đồng.</span>
+          <span>Enter để gửi · Shift+Enter xuống dòng</span>
+        </div>
       </div>
     </main>
   </div>
@@ -2052,6 +2173,7 @@
     const formEl = document.getElementById("ask-form");
     const inputEl = document.getElementById("prompt-input");
     const sendBtn = document.getElementById("send-btn");
+    const providerDrawer = document.getElementById("provider-drawer");
     const providerSelect = document.getElementById("providerSelect");
     const byokSection = document.getElementById("byok-section");
     const apiKeyInput = document.getElementById("apiKeyInput");
@@ -2085,7 +2207,6 @@
     const topbarModePill = document.getElementById("topbar-mode-pill");
     const topbarProviderPill = document.getElementById("topbar-provider-pill");
     const topbarModelsLabel = document.getElementById("topbar-models-label");
-    const quickModeChip = document.getElementById("quick-mode-chip");
     const calibratorPill = document.getElementById("calibrator-pill");
     const warmupBanner = document.getElementById("warmup-banner");
     const warmupBannerText = document.getElementById("warmup-banner-text");
@@ -2359,6 +2480,7 @@
       clearFieldError(apiBaseUrlInput, apiBaseUrlError);
 
       if (isCloud) {
+        if (providerDrawer) providerDrawer.open = true;
         apiKeyInput.value = readSession(sessionKeyForApiKey(currentProvider));
         if (currentProvider === "openai_compatible") {
           apiBaseUrlInput.value =
@@ -2372,12 +2494,12 @@
         modelASelect.hidden = true;
         modelAInput.hidden = false;
         modelALabel.setAttribute("for", "model-a-input");
-        modelALabel.textContent = "Agent A (Cloud Generator)";
+        modelALabel.textContent = "A";
 
         modelBSelect.hidden = true;
         modelBInput.hidden = false;
         modelBLabel.setAttribute("for", "model-b-input");
-        modelBLabel.textContent = "Agent B / Trọng tài (Cloud Critic)";
+        modelBLabel.textContent = "B";
 
         privacyNoteEl.textContent =
           "Chế độ BYOK: API key chỉ lưu tạm trong sessionStorage trình duyệt và gửi qua header X-LLM-API-Key, server không lưu.";
@@ -2385,12 +2507,12 @@
         modelASelect.hidden = false;
         modelAInput.hidden = true;
         modelALabel.setAttribute("for", "model-a-select");
-        modelALabel.textContent = "Agent A (Local Generator)";
+        modelALabel.textContent = "A";
 
         modelBSelect.hidden = false;
         modelBInput.hidden = true;
         modelBLabel.setAttribute("for", "model-b-select");
-        modelBLabel.textContent = "Agent B / Trọng tài (Critic)";
+        modelBLabel.textContent = "B";
 
         privacyNoteEl.textContent =
           "Chạy cục bộ qua Ollama ($0.00). Chế độ BYOK chỉ lưu API key tạm trong sessionStorage trình duyệt.";
@@ -2424,6 +2546,7 @@
     warmupByokBtn.addEventListener("click", () => {
       applyProviderUI("openrouter", { savePrevious: true });
       ensureSidebarVisible();
+      if (providerDrawer) providerDrawer.open = true;
       apiKeyInput.scrollIntoView({ block: "nearest" });
       apiKeyInput.focus();
     });
@@ -2437,7 +2560,7 @@
         PROVIDER_SHORT_LABELS[currentProvider] || getProviderMeta(currentProvider).label || currentProvider;
 
       modeHint.textContent = MODE_HINTS[m] || "";
-      modelBGroup.style.display = (m === "baseline" || m === "fast") && !isCompare ? "none" : "flex";
+      modelBGroup.style.display = (m === "baseline" || m === "fast") && !isCompare ? "none" : "inline-flex";
 
       const tag = isCompare ? `COMPARE · ${MODE_LABELS[m] || m.toUpperCase()}` : (MODE_LABELS[m] || m.toUpperCase());
       topbarModePill.textContent = tag;
@@ -2446,9 +2569,6 @@
 
       const needsTwo = isCompare || (m !== "baseline" && m !== "fast");
       topbarModelsLabel.textContent = needsTwo ? `${modelA} + ${modelB}` : modelA;
-      quickModeChip.textContent = isCompare
-        ? `So sánh Baseline vs. ${MODE_LABELS[m]}`
-        : `Chế độ: ${MODE_LABELS[m]}`;
       feedEl.classList.toggle("wide-compare", isCompare);
     }
 
@@ -3130,6 +3250,7 @@
           "Vui lòng nhập API key trước khi gửi yêu cầu BYOK."
         );
         ensureSidebarVisible();
+        if (providerDrawer) providerDrawer.open = true;
         apiKeyInput.scrollIntoView({ block: "nearest" });
         apiKeyInput.focus();
         return false;
@@ -3145,6 +3266,7 @@
             "Vui lòng nhập Custom Base URL hợp lệ (vd: https://api.example.com/v1)."
           );
           ensureSidebarVisible();
+          if (providerDrawer) providerDrawer.open = true;
           apiBaseUrlInput.scrollIntoView({ block: "nearest" });
           apiBaseUrlInput.focus();
           return false;
