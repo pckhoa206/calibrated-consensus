@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -256,6 +257,9 @@ def test_format_steps_html_escapes_untrusted_text_and_streams_pills() -> None:
     assert "cc-step-done" in rendered
     assert "42ms" in rendered
     assert "cc-step-running" in rendered
+    assert "<svg" in rendered
+    assert "cc-step-spinner" in rendered
+    assert "--i:0" in rendered and "--i:1" in rendered
 
     tok = _FakeHFTok()
     mdl = _FakeHFModel()
@@ -341,3 +345,19 @@ def test_zerogpu_quota_error_verdict_html_and_code_dedup() -> None:
     studio_frames = asyncio.run(_collect_studio())
     assert studio_frames and "cc-verdict-bar" in studio_frames[-1][1]
     assert "PASS" in studio_frames[-1][1]
+    # Intermediate streaming frames stay clean without jumping placeholder text
+    assert all(frame[2] == "" for frame in studio_frames[:-1])
+    # Final Studio answer card does not duplicate the VERIFIED banner already in verdict_html
+    assert not studio_frames[-1][2].startswith("### ")
+    assert "<svg" in verdict
+    assert "cc-meter-fill" in verdict and "--pct:85%" in verdict
+
+
+def test_app_ui_design_tokens_and_motion_rules() -> None:
+    """app.py should apply ui-ux-pro-max typography, reduced-motion, and Gradio 5 safety."""
+    app_src = Path("app.py").read_text(encoding="utf-8")
+    assert "IBM Plex Sans" in app_src
+    assert "JetBrains Mono" in app_src
+    assert "prefers-reduced-motion: reduce" in app_src
+    assert "cc-live-dot" in app_src
+    assert "button_shadow" not in app_src

@@ -171,25 +171,59 @@ def format_steps_markdown(steps: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+_SVG_CHECK = (
+    '<svg class="cc-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
+    'aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+)
+_SVG_CROSS = (
+    '<svg class="cc-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
+    'aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
+)
+_SVG_MINUS = (
+    '<svg class="cc-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
+    'aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>'
+)
+_SVG_SHIELD = (
+    '<svg class="cc-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
+    'aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'
+    '<path d="m9 12 2 2 4-4"/></svg>'
+)
+_SVG_TERMINAL = (
+    '<svg class="cc-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
+    'aria-hidden="true"><polyline points="4 17 10 11 4 5"/>'
+    '<line x1="12" y1="19" x2="20" y2="19"/></svg>'
+)
+_SVG_CLOCK = (
+    '<svg class="cc-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" '
+    'aria-hidden="true"><circle cx="12" cy="12" r="10"/>'
+    '<polyline points="12 6 12 12 16 14"/></svg>'
+)
+
+
 def format_steps_html(steps: list[dict[str, Any]]) -> str:
     """Render live pipeline step events as compact, XSS-safe horizontal HTML pills."""
     if not steps:
         return (
             '<div class="cc-step-bar">'
-            '<span class="cc-step-pill cc-step-running">'
-            '<span class="cc-step-dot"></span>'
+            '<span class="cc-step-pill cc-step-running" style="--i:0">'
+            '<span class="cc-step-spinner" aria-hidden="true"></span>'
             '<span class="cc-step-label">Đang khởi tạo pipeline...</span>'
             "</span>"
             "</div>"
         )
 
     valid_statuses = {"running", "done", "failed", "skipped"}
-    glyphs = {"running": "•", "done": "✓", "failed": "×", "skipped": "–"}
+    icons = {"done": _SVG_CHECK, "failed": _SVG_CROSS, "skipped": _SVG_MINUS}
     pills: list[str] = []
-    for step in steps:
+    for idx, step in enumerate(steps):
         raw_status = str(step.get("status", "running")).lower()
         status = raw_status if raw_status in valid_statuses else "running"
-        glyph = glyphs.get(status, "•")
         label = html.escape(str(step.get("label") or step.get("node") or "Step"), quote=True)
         detail = html.escape(
             str(step.get("detail") or "").replace("\n", " ").strip(), quote=True
@@ -202,12 +236,12 @@ def format_steps_html(steps: list[dict[str, Any]]) -> str:
         )
         title_attr = f' title="{detail}"' if detail else ""
         icon_el = (
-            '<span class="cc-step-dot"></span>'
+            '<span class="cc-step-spinner" aria-hidden="true"></span>'
             if status == "running"
-            else f'<span class="cc-step-icon">{glyph}</span>'
+            else f'<span class="cc-step-icon">{icons.get(status, _SVG_MINUS)}</span>'
         )
         pills.append(
-            f'<span class="cc-step-pill cc-step-{status}"{title_attr}>'
+            f'<span class="cc-step-pill cc-step-{status}" style="--i:{idx}"{title_attr}>'
             f"{icon_el}"
             f'<span class="cc-step-label">{label}</span>'
             f"{ms_html}"
@@ -217,11 +251,11 @@ def format_steps_html(steps: list[dict[str, Any]]) -> str:
 
 
 def format_verdict_html(resp: VerifiedResponse) -> str:
-    """Render a compact, XSS-safe 3-card verdict strip for first-time clarity."""
+    """Render a compact, XSS-safe 3-card verdict strip with SVG icons and confidence meter."""
     conf_label, conf_tone = _CONFIDENCE_VI_LABELS.get(
         resp.confidence, (str(resp.confidence.value).upper(), "muted")
     )
-    pct = round(resp.confidence_score * 100)
+    pct = max(0, min(100, round(resp.confidence_score * 100)))
     conf_value = html.escape(f"{conf_label} · {pct}%", quote=True)
 
     if resp.execution_result is not None:
@@ -246,21 +280,29 @@ def format_verdict_html(resp: VerifiedResponse) -> str:
 
     return (
         '<div class="cc-verdict-bar">'
-        f'<div class="cc-verdict-card cc-verdict-{conf_tone}">'
-        '<span class="cc-verdict-k">Độ tin cậy</span>'
+        f'<div class="cc-verdict-card cc-verdict-{conf_tone}" style="--i:0">'
+        f'<span class="cc-verdict-k">{_SVG_SHIELD}<span>Độ tin cậy</span></span>'
         f'<span class="cc-verdict-v">{conf_value}</span>'
+        f'<div class="cc-meter" aria-hidden="true">'
+        f'<div class="cc-meter-fill" style="--pct:{pct}%"></div>'
         "</div>"
-        f'<div class="cc-verdict-card cc-verdict-{sb_tone}">'
-        '<span class="cc-verdict-k">Sandbox Python</span>'
+        "</div>"
+        f'<div class="cc-verdict-card cc-verdict-{sb_tone}" style="--i:1">'
+        f'<span class="cc-verdict-k">{_SVG_TERMINAL}<span>Sandbox Python</span></span>'
         f'<span class="cc-verdict-v">{sb_value}</span>'
         "</div>"
-        '<div class="cc-verdict-card cc-verdict-muted">'
-        '<span class="cc-verdict-k">Thời gian · Model</span>'
+        '<div class="cc-verdict-card cc-verdict-muted" style="--i:2">'
+        f'<span class="cc-verdict-k">{_SVG_CLOCK}<span>Thời gian · Model</span></span>'
         f'<span class="cc-verdict-v">{html.escape(latency_val, quote=True)}</span>'
         f'<span class="cc-verdict-sub">{model_short}</span>'
         "</div>"
         "</div>"
     )
+
+
+def format_studio_answer_markdown(resp: VerifiedResponse) -> str:
+    """Return deduplicated answer prose for Studio UI without repeating the verdict banner."""
+    return _clean_answer_prose(resp.answer or "", resp.code)
 
 
 def _clean_answer_prose(answer: str, extracted_code: str | None) -> str:
@@ -522,10 +564,11 @@ async def _run_stream_core(
             else:
                 step_index[node] = len(ordered_steps)
                 ordered_steps.append(event)
+            streaming_ans = "" if steps_format == "html" else "⏳ *Đang xử lý kiểm chứng...*"
             yield (
                 render_steps(ordered_steps),
                 "",
-                "⏳ *Đang xử lý kiểm chứng...*",
+                streaming_ans,
                 "",
                 "",
             )
@@ -556,6 +599,8 @@ async def _run_stream_core(
 
     verdict_html = format_verdict_html(res)
     answer_md, code_str, evidence_md = format_verified_response(res)
+    if steps_format == "html":
+        answer_md = format_studio_answer_markdown(res)
     yield (steps_out, verdict_html, answer_md, code_str, evidence_md)
 
 
