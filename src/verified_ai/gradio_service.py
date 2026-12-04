@@ -17,6 +17,7 @@ from typing import Any, Literal
 import httpx
 
 from verified_ai.agents import MultiAgentConsensus, SingleAgentBaseline
+from verified_ai.agents.consensus import _is_coding_task
 from verified_ai.eval.calibrator import LearnedCalibrator
 from verified_ai.llm import (
     HuggingFaceLocalClient,
@@ -84,6 +85,8 @@ def load_default_calibrator() -> LearnedCalibrator | None:
 
 
 def _select_auto_mode(prompt: str) -> VerificationMode:
+    if _is_coding_task(prompt, []):
+        return VerificationMode.DEEP
     lowered = prompt.lower()
     if len(prompt) > 120 or any(
         kw in lowered

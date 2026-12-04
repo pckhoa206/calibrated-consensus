@@ -20,16 +20,80 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX platforms
     _resource = None
 
-_CODE_FENCE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+PYTHON_FENCE_LANGS = frozenset({"python", "python3", "py", "py3"})
+NON_PYTHON_FENCE_LANGS = frozenset(
+    {
+        "json",
+        "text",
+        "txt",
+        "bash",
+        "sh",
+        "shell",
+        "zsh",
+        "yaml",
+        "yml",
+        "toml",
+        "html",
+        "css",
+        "sql",
+        "markdown",
+        "md",
+        "xml",
+        "csv",
+        "diff",
+        "output",
+        "console",
+    }
+)
+_ANY_FENCE_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\r?\n(.*?)```", re.DOTALL)
+_UNCLOSED_FENCE_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\r?\n(.*)\Z", re.DOTALL)
 _MAX_OUTPUT_CHARS = 10_000
 _MAX_FSIZE_BYTES = 16 * 1024 * 1024
 
 
 def extract_python_code(text: str) -> str:
-    """Extract Python code from the first Markdown fenced block, or return stripped text."""
-    match = _CODE_FENCE_RE.search(text)
-    if match:
-        return match.group(1).strip()
+    """Extract Python code from Markdown fenced blocks, or return stripped raw text.
+
+    Prefers explicit Python-tagged fences (`python`, `python3`, `py`, `py3`) over
+    unlabeled fences, skips non-Python fences (`json`, `bash`, `text`, etc.), and
+    handles unclosed Python fences cleanly.
+    """
+    explicit_py: str | None = None
+    unlabeled: str | None = None
+    saw_any_fence = False
+    last_end = 0
+
+    for match in _ANY_FENCE_RE.finditer(text):
+        saw_any_fence = True
+        last_end = match.end()
+        lang = match.group(1).strip().lower()
+        body = match.group(2).strip()
+        if not body or lang in NON_PYTHON_FENCE_LANGS:
+            continue
+        if lang in PYTHON_FENCE_LANGS:
+            if explicit_py is None:
+                explicit_py = body
+        elif lang == "" and unlabeled is None:
+            unlabeled = body
+
+    tail = text[last_end:]
+    unclosed = _UNCLOSED_FENCE_RE.search(tail)
+    if unclosed:
+        saw_any_fence = True
+        lang = unclosed.group(1).strip().lower()
+        body = unclosed.group(2).strip()
+        if body and lang not in NON_PYTHON_FENCE_LANGS:
+            if lang in PYTHON_FENCE_LANGS and explicit_py is None:
+                explicit_py = body
+            elif lang == "" and unlabeled is None:
+                unlabeled = body
+
+    if explicit_py is not None:
+        return explicit_py
+    if unlabeled is not None:
+        return unlabeled
+    if saw_any_fence:
+        return ""
     return text.strip()
 
 

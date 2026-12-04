@@ -4,10 +4,18 @@ import asyncio
 import json
 
 from verified_ai.agents import MultiAgentConsensus, calibrate_confidence
-from verified_ai.agents.consensus import extract_code_and_tests
+from verified_ai.agents.consensus import (
+    _extract_fenced_python_from_prose,
+    _extract_json_dict,
+    _has_inline_asserts,
+    _is_coding_task,
+    extract_code_and_tests,
+)
 from verified_ai.eval import Difficulty, EvalCase, EvalCategory, Language, score_case
+from verified_ai.gradio_service import _select_auto_mode
 from verified_ai.llm import LLMResponse, Message
 from verified_ai.schemas import ConfidenceLevel, UsageMetrics, VerificationMode
+from verified_ai.tools.api_inspector import inspect_prompt_apis
 
 
 class _QueuedFakeClient:
@@ -467,3 +475,295 @@ def test_qa_response_with_runnable_code_executes_sandbox() -> None:
     assert resp.execution_result is not None
     assert resp.execution_result.passed is True
     assert any(c.source == "sandbox:subprocess" for c in resp.claims)
+
+
+def test_broad_vn_and_en_coding_prompts_route_to_coding_mode_and_sandbox() -> None:
+    """12+ natural Vietnamese and English coding prompts must route to coding mode + Sandbox."""
+    coding_prompts = [
+        "Cho tôi 1 hàm kiểm tra chuỗi đối xứng",
+        "Giúp mình viết đoạn code tính tổng số chẵn",
+        "Code giúp mình thuật toán tìm kiếm nhị phân",
+        "Cài đặt thuật toán sắp xếp nổi bọt",
+        "Triển khai phương thức so sánh cho lớp Point",
+        "Tính giai thừa của n bằng Python",
+        "Bằng Python, tìm phần tử lớn nhất trong danh sách",
+        "Sửa lỗi hàm tính trung bình cộng này",
+        "Tối ưu đoạn code kiểm tra số nguyên tố",
+        "Fix this Python bug in my parser function",
+        "Refactor this script to avoid mutating input",
+        "Give me a Python decorator that caches return values",
+        "Show me a generator for Fibonacci numbers",
+        "Sort a list of dicts by key in Python",
+        "How to implement a stack using list",
+        "Implement binary search tree",
+        "Python snippet to merge two sorted lists",
+        "Here is my attempt:\n```python\ndef f(x):\n    return x\n```",
+        "def is_even(n): return n % 2 == 0",
+        "class Counter(dict): pass",
+    ]
+    sol = (
+        "```python\n"
+        "def solve(x: int) -> int:\n"
+        "    return x + 1\n"
+        "```\n\n"
+        "```tests\n"
+        "assert solve(1) == 2\n"
+        "```"
+    )
+    for prompt in coding_prompts:
+        assert _is_coding_task(prompt, []) is True, f"Missed coding prompt: {prompt!r}"
+        assert _select_auto_mode(prompt) == VerificationMode.DEEP, f"Auto mode not DEEP: {prompt!r}"
+        agent = MultiAgentConsensus(
+            _QueuedFakeClient([sol], expect_json_mode=False),
+            mode=VerificationMode.FAST,
+        )
+        resp = asyncio.run(agent.run(prompt))
+        assert resp.execution_result is not None, f"Sandbox skipped for: {prompt!r}"
+        assert resp.execution_result.passed is True
+
+
+def test_pure_qa_and_fake_api_traps_stay_in_qa_mode() -> None:
+    """Conceptual/factual Q&A and missing-API prompts must NOT trigger coding mode."""
+    qa_prompts = [
+        "Trong Python, tham số default của json.dumps dùng để làm gì?",
+        "Trong Python, dùng json.dumps sao cho giữ nguyên tiếng Việt?",
+        "Explain Python integer addition briefly",
+        "Hãy giải thích decorator trong Python là gì?",
+        "What is the difference between list and tuple in Python?",
+        "General proprietary advice?",
+        "How does Python implement dict internally?",
+        "What does list implement in Python?",
+        "Why does CPython implement a GIL?",
+        "Tính bất biến trong Python là gì?",
+        "Tôi muốn tìm hiểu về generator trong Python",
+        "What is a Python function?",
+    ]
+    for prompt in qa_prompts:
+        api_results = inspect_prompt_apis(prompt)
+        assert _is_coding_task(prompt, api_results) is False, f"False positive coding: {prompt!r}"
+
+    # Fake API prompt with strong coding verb MUST still stay in Q&A mode via missing-API guard
+    trap_prompt = "Viết hàm dùng os.path.safe_join để nối đường dẫn an toàn"
+    trap_apis = inspect_prompt_apis(trap_prompt)
+    assert any(not r.exists for r in trap_apis)
+    assert _is_coding_task(trap_prompt, trap_apis) is False
+
+
+def test_qa_null_code_extracts_fenced_python_from_answer_and_runs_sandbox() -> None:
+    """When Q&A JSON has code=null but answer contains ```python, extract & execute in Sandbox."""
+    qa_json = json.dumps(
+        {
+            "answer": (
+                "Dùng `ensure_ascii=False` như sau:\n"
+                "```python\n"
+                "import json\n"
+                "out = json.dumps({'city': 'Hà Nội'}, ensure_ascii=False)\n"
+                "assert 'Hà Nội' in out\n"
+                "```"
+            ),
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    # Also test prose-wrapped ```json envelope around the JSON object
+    prose_wrapped = f"Here is the verified JSON response:\n```json\n{qa_json}\n```\nHope this helps!"
+    assert _extract_json_dict(prose_wrapped) is not None
+
+    agent = MultiAgentConsensus(
+        _QueuedFakeClient([prose_wrapped], expect_json_mode=True),
+        mode=VerificationMode.FAST,
+    )
+    resp = asyncio.run(
+        agent.run("Trong Python, dùng `json.dumps` sao cho giữ nguyên tiếng Việt?")
+    )
+    assert resp.code is not None and "ensure_ascii=False" in resp.code
+    assert resp.execution_result is not None
+    assert resp.execution_result.passed is True
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+
+
+def test_qa_syntax_error_code_executes_sandbox_and_fails_visibly() -> None:
+    """Syntactically invalid Q&A code must NOT skip sandbox; it must fail as UNVERIFIED (0.20)."""
+    qa_json = json.dumps(
+        {
+            "answer": "Broken example.",
+            "code": "def broken(:\n    return 1",
+            "abstained": False,
+            "confidence_score": 0.9,
+            "untested_areas": [],
+        }
+    )
+    agent = MultiAgentConsensus(
+        _QueuedFakeClient([qa_json], expect_json_mode=True),
+        mode=VerificationMode.FAST,
+    )
+    resp = asyncio.run(agent.run("Explain Python integer addition briefly"))
+    assert resp.execution_result is not None
+    assert resp.execution_result.passed is False
+    assert "SyntaxError" in resp.execution_result.stderr
+    assert resp.confidence == ConfidenceLevel.UNVERIFIED
+    assert resp.confidence_score == 0.20
+
+
+def test_qa_critic_revised_answer_with_code_executes_sandbox() -> None:
+    """When Q&A Critic revises an answer with Python code, Sandbox must run on the new code."""
+    gen_json = json.dumps(
+        {
+            "answer": "You can pass ensure_ascii to json.dumps.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.6,
+            "untested_areas": [],
+        }
+    )
+    critic_json = json.dumps(
+        {
+            "agrees": False,
+            "disagreements": ["Missing concrete runnable example with ensure_ascii=False."],
+            "revised_answer": (
+                "Dùng `ensure_ascii=False` để giữ nguyên tiếng Việt:\n"
+                "```python\n"
+                "import json\n"
+                "res = json.dumps({'k': 'Việt Nam'}, ensure_ascii=False)\n"
+                "assert 'Việt Nam' in res\n"
+                "```"
+            ),
+            "abstained": False,
+            "untested_areas": [],
+            "confidence_score": 0.9,
+        }
+    )
+    agent = MultiAgentConsensus(
+        _QueuedFakeClient([gen_json], expect_json_mode=True),
+        _QueuedFakeClient([critic_json], expect_json_mode=True),
+        mode=VerificationMode.STANDARD,
+    )
+    resp = asyncio.run(
+        agent.run("Trong Python, dùng `json.dumps` sao cho giữ nguyên tiếng Việt?")
+    )
+    assert resp.code is not None and "ensure_ascii=False" in resp.code
+    assert resp.execution_result is not None
+    assert resp.execution_result.passed is True
+
+
+def test_qa_debate_referee_code_executes_sandbox() -> None:
+    """When Q&A Debate Referee supplies Python code in final_answer, Sandbox must execute it."""
+    ans_a = json.dumps(
+        {
+            "answer": "Use `utf8=True` in `json.dumps`.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.8,
+            "untested_areas": [],
+        }
+    )
+    ans_b = json.dumps(
+        {
+            "answer": "Use `ensure_ascii=False` in `json.dumps`.",
+            "code": None,
+            "abstained": False,
+            "confidence_score": 0.8,
+            "untested_areas": [],
+        }
+    )
+    referee_json = json.dumps(
+        {
+            "resolved": True,
+            "disagreements": ["Agent A suggested non-existent utf8=True."],
+            "final_answer": (
+                "Truyền `ensure_ascii=False` vào `json.dumps`:\n"
+                "```python\n"
+                "import json\n"
+                "assert 'Tiếng Việt' in json.dumps({'s': 'Tiếng Việt'}, ensure_ascii=False)\n"
+                "```"
+            ),
+            "abstained": False,
+            "untested_areas": [],
+            "confidence_score": 0.9,
+        }
+    )
+    agent = MultiAgentConsensus(
+        _QueuedFakeClient([ans_a], expect_json_mode=True),
+        _QueuedFakeClient([ans_b], expect_json_mode=True),
+        referee_client=_QueuedFakeClient([referee_json], expect_json_mode=True),
+        mode=VerificationMode.DEEP,
+    )
+    resp = asyncio.run(
+        agent.run("Trong Python, dùng `json.dumps` sao cho giữ nguyên tiếng Việt?")
+    )
+    assert resp.code is not None and "ensure_ascii=False" in resp.code
+    assert resp.execution_result is not None
+    assert resp.execution_result.passed is True
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+
+
+def test_extract_code_and_tests_skips_non_python_and_handles_unfenced_scripts() -> None:
+    """extract_code_and_tests ignores bash/json, supports python3/unclosed, and parses scripts."""
+    with_bash = (
+        "```bash\npip install requests\n```\n"
+        "```json\n{\"demo\": true}\n```\n"
+        "```python3\ndef double(x: int) -> int:\n    return x * 2\n```\n"
+        "```test\nassert double(3) == 6\n```"
+    )
+    code, tests = extract_code_and_tests(with_bash)
+    assert code == "def double(x: int) -> int:\n    return x * 2"
+    assert tests == "assert double(3) == 6"
+
+    # Unclosed python3 fence after a closed bash fence
+    unclosed_py3 = "```bash\necho hi\n```\n```python3\nnums = [3, 1, 2]\nassert sorted(nums) == [1, 2, 3]"
+    code_u, tests_u = extract_code_and_tests(unclosed_py3)
+    assert code_u == "nums = [3, 1, 2]\nassert sorted(nums) == [1, 2, 3]"
+    assert tests_u is None
+
+    # Unfenced standalone Python scripts without `def`
+    for unfenced_script in (
+        "import math\nvals = [math.factorial(i) for i in range(4)]\nassert vals == [1, 1, 2, 6]",
+        "from math import gcd\nprint(gcd(12, 8))",
+        "nums = [3, 1, 2]\nnums.sort()\nassert nums == [1, 2, 3]",
+        "class Box:\n    value = 10\nassert Box.value == 10",
+        "total = 0\nfor i in range(5):\n    total += i\nassert total == 10",
+    ):
+        code_s, tests_s = extract_code_and_tests(unfenced_script)
+        assert code_s == unfenced_script
+        assert tests_s is None
+
+    # Plain prose & Critic headers must NOT be extracted as Python code
+    assert extract_code_and_tests("Python lists are mutable sequences.") == (None, None)
+    assert extract_code_and_tests("AGREES: yes\nDISAGREEMENTS: none\nUNTESTED: none") == (None, None)
+    assert extract_code_and_tests("hello") == (None, None)
+
+    # _extract_fenced_python_from_prose ignores json/bash/text fences and raw JSON unlabeled fences
+    assert _extract_fenced_python_from_prose("```bash\npip install x\n```") is None
+    assert _extract_fenced_python_from_prose("```json\n{\"a\": 1}\n```") is None
+    assert _extract_fenced_python_from_prose("```\n{\"a\": 1}\n```") is None
+    assert _extract_fenced_python_from_prose("```py\nx = 1\n```") == "x = 1"
+
+
+def test_inline_assert_single_block_calibrates_verified_without_no_tests_warning() -> None:
+    """Single ```python block with inline assert must calibrate to VERIFIED (0.85)."""
+    single_block = (
+        "```python\n"
+        "def is_palindrome(s: str) -> bool:\n"
+        "    return s == s[::-1]\n"
+        "\n"
+        "assert is_palindrome('radar') is True\n"
+        "assert is_palindrome('python') is False\n"
+        "```"
+    )
+    assert _has_inline_asserts("assert 1 == 1") is True
+    assert _has_inline_asserts("x = 1 + 1") is False
+
+    agent = MultiAgentConsensus(
+        _QueuedFakeClient([single_block], expect_json_mode=False),
+        mode=VerificationMode.FAST,
+    )
+    resp = asyncio.run(agent.run("Viết hàm kiểm tra chuỗi đối xứng"))
+    assert resp.execution_result is not None
+    assert resp.execution_result.passed is True
+    assert resp.confidence == ConfidenceLevel.VERIFIED
+    assert resp.confidence_score == 0.85
+    assert "No self-tests provided by generator." not in resp.untested_areas

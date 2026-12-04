@@ -25,23 +25,83 @@ from verified_ai.tools.api_inspector import (
     format_api_evidence,
     inspect_prompt_apis,
 )
-from verified_ai.tools.sandbox import extract_python_code, run_python_sandbox_async
+from verified_ai.tools.sandbox import (
+    NON_PYTHON_FENCE_LANGS,
+    PYTHON_FENCE_LANGS,
+    extract_python_code,
+    run_python_sandbox_async,
+)
 
 _CODING_PROMPT_RE = re.compile(
-    r"\b(?:viết|tạo|sinh|lập\s+trình|xây\s+dựng|cài\s+đặt)\s+"
-    r"(?:một\s+|các\s+|ra\s+)?(?:hàm|đoạn\s+code|code|chương\s+trình|script|class|lớp|thuật\s+toán)\b"
+    # Vietnamese creation / request verbs + optional fillers + coding targets
+    r"\b(?:viết|tạo|sinh|cho\s+(?:tôi|mình|em|bạn)|làm|giúp\s+(?:tôi|mình|em)|"
+    r"code\s+giúp|lập\s+trình|xây\s+dựng|cài\s+đặt|triển\s+khai)\s+"
+    r"(?:(?:một|1|các|ra|giúp\s+(?:tôi|mình|em)|giúp|cho\s+(?:tôi|mình|em)|"
+    r"mẫu|ví\s+dụ|đoạn)\s+)*"
+    r"(?:hàm|code|chương\s+trình|script|class|lớp|thuật\s+toán|bài\s+toán|"
+    r"module|method|phương\s+thức|decorator|generator|snippet)\b"
+    # Vietnamese "viết/tạo/... bằng python" & "code python"
     r"|\b(?:viết|tạo|sinh|lập\s+trình)\s+(?:bằng\s+)?python\b"
-    r"|\bsửa\s+(?:lỗi\s+)?(?:đoạn\s+)?code\b"
-    r"|\b(?:write|create|generate|build|code)\s+"
-    r"(?:a\s+|an\s+|me\s+a\s+|some\s+)?(?:python\s+)?"
-    r"(?:function|code|script|program|class|algorithm|snippet)\b"
-    r"|\bimplement\b.*\b(?:function|class|algorithm|method|in\s+python)\b"
+    r"|\bcode\s+python\b"
+    # Vietnamese task verbs paired with "bằng/trong/với python" (excluding conceptual phrases)
+    r"|\b(?:tính(?!\s+(?:năng|chất|đa\s+hình|kế\s+thừa|đóng\s+gói|trừu\s+tượng|bất\s+biến))|"
+    r"tìm(?!\s+hiểu)|sắp\s+xếp|kiểm\s+tra|đếm|lọc|chuyển\s+đổi|đảo\s+ngược|"
+    r"giải(?!\s+thích)|phân\s+tích(?!\s+(?:sự\s+)?khác)|đọc|ghi|tách|gộp|chuẩn\s+hóa)\b"
+    r".*\b(?:bằng|trong|với)\s+python\b"
+    r"|\b(?:bằng|với)\s+python\b.*\b(?:tính(?!\s+(?:năng|chất))|tìm(?!\s+hiểu)|"
+    r"sắp\s+xếp|kiểm\s+tra|đếm|lọc|giải(?!\s+thích))\b"
+    # Vietnamese & English debug / fix / refactor / optimize prompts
+    r"|\bsửa\s+(?:lỗi\s+)?(?:đoạn\s+)?(?:code|hàm|chương\s+trình|script)\b"
+    r"|\bfix\s+(?:this|my|the|lỗi)?.*\b(?:python|code|function|script|bug)\b"
+    r"|\b(?:debug|refactor|optimize|tối\s+ưu)\b.*\b(?:code|hàm|function|script|python)\b"
+    # English creation / implementation prompts
+    r"|\b(?:write|create|generate|build|code|give\s+me|show\s+me|provide|make)\s+"
+    r"(?:a\s+|an\s+|me\s+a\s+|me\s+|some\s+|the\s+)?"
+    r"(?:(?:simple|clean|short|small|standalone|recursive|iterative|efficient|fast)\s+)?"
+    r"(?:python\s+)?"
+    r"(?:function|code|script|program|class|algorithm|snippet|solution|method|"
+    r"decorator|generator|implementation)\b"
+    r"|\b(?:solve|sort|parse|convert|calculate|compute|check|find|reverse|merge|"
+    r"filter|count|validate)\b.*\bin\s+python\b"
+    r"|\bhow\s+to\s+(?:code|implement)\b"
+    # Prompt already contains fenced Python block or def/class definition
+    r"|```(?:python3?|py3?)\b"
     r"|\bdef\s+[a-z_][a-z0-9_]*\s*\("
     r"|\bclass\s+[A-Z][A-Za-z0-9_]*\s*[:(]",
     re.IGNORECASE,
 )
-_FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_-]*)\s*\n(.*?)```", re.DOTALL)
-_UNCLOSED_FENCE_RE = re.compile(r"```(?:python|py)?\s*\n(.*)\Z", re.DOTALL | re.IGNORECASE)
+_NOUN_CODING_RE = re.compile(
+    r"\bpython\s+(?:code|script|function|program|solution|snippet)\b",
+    re.IGNORECASE,
+)
+_CONCEPTUAL_QA_PREFIX_RE = re.compile(
+    r"^\s*(?:what\s+(?:is|are|does|do)|why\s+(?:is|are|does|do)|"
+    r"how\s+(?:does|do)\b|explain\b|(?:hãy\s+)?giải\s+thích\b)",
+    re.IGNORECASE,
+)
+_STANDALONE_IMPLEMENT_RE = re.compile(
+    r"\bimplement\s+(?!that\b|this\s+is\b)[a-zA-Z_]",
+    re.IGNORECASE,
+)
+_CONCEPTUAL_IMPLEMENT_RE = re.compile(
+    r"^\s*(?:how|what|why)\s+(?:does|do|did)\b.*\bimplement\b",
+    re.IGNORECASE | re.DOTALL,
+)
+_FENCED_BLOCK_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\r?\n(.*?)```", re.DOTALL)
+_UNCLOSED_ANY_FENCE_RE = re.compile(r"```([A-Za-z0-9_+-]*)[ \t]*\r?\n(.*)\Z", re.DOTALL)
+_UNFENCED_CODE_START_RE = re.compile(
+    r"^\s*(?:(?:async\s+)?def\s+[a-zA-Z_]\w*\s*\(|"
+    r"class\s+[a-zA-Z_]\w*\s*[:(]|"
+    r"import\s+[a-zA-Z_]|"
+    r"from\s+[a-zA-Z_.][a-zA-Z0-9_.]*\s+import\s+|"
+    r"for\s+.+\s+in\s+|"
+    r"while\s+.+:|"
+    r"assert\s+|"
+    r"print\s*\(|"
+    r"[a-zA-Z_]\w*\s*(?::\s*[^=\n]+)?=\s*(?!=))",
+)
+_CRITIC_HEADER_RE = re.compile(r"^\s*(?:AGREES|DISAGREEMENTS|UNTESTED):", re.IGNORECASE)
+_INLINE_ASSERT_RE = re.compile(r"^\s*assert\b", re.MULTILINE)
 _WORD_RE = re.compile(r"[a-zA-Z0-9_À-ỹ]{3,}")
 
 _CODING_GENERATOR_PROMPT = """You are Agent 1 (Python Coder). Write clean, standalone Python code matching the exact function name and signature requested, handling all edge cases without mutating inputs unless asked.
@@ -98,33 +158,196 @@ def _is_coding_task(prompt: str, api_results: list[ApiCheckResult]) -> bool:
     """Return True for standalone Python coding tasks without missing-API traps."""
     if any(not r.exists or r.param_exists is False for r in api_results):
         return False
-    return bool(_CODING_PROMPT_RE.search(prompt))
+    if _CODING_PROMPT_RE.search(prompt):
+        return True
+    if _NOUN_CODING_RE.search(prompt) and not _CONCEPTUAL_QA_PREFIX_RE.search(prompt):
+        return True
+    return bool(
+        _STANDALONE_IMPLEMENT_RE.search(prompt) and not _CONCEPTUAL_IMPLEMENT_RE.search(prompt)
+    )
+
+
+def _is_real_python_ast(tree: ast.Module) -> bool:
+    """Return True if an AST module contains genuine executable Python statements."""
+    if not tree.body:
+        return False
+    for node in tree.body:
+        if isinstance(
+            node,
+            (
+                ast.FunctionDef,
+                ast.AsyncFunctionDef,
+                ast.ClassDef,
+                ast.Import,
+                ast.ImportFrom,
+                ast.For,
+                ast.AsyncFor,
+                ast.While,
+                ast.If,
+                ast.With,
+                ast.AsyncWith,
+                ast.Try,
+                ast.Assert,
+                ast.Assign,
+                ast.AugAssign,
+                ast.Return,
+                ast.Raise,
+            ),
+        ):
+            return True
+        if isinstance(node, ast.AnnAssign) and node.value is not None:
+            return True
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            return True
+    return False
+
+
+def _extract_unfenced_python(text: str) -> str | None:
+    """Extract raw unfenced Python scripts/functions while rejecting plain prose."""
+    stripped = text.strip()
+    if not stripped or _CRITIC_HEADER_RE.match(stripped):
+        return None
+
+    try:
+        tree = ast.parse(stripped)
+    except SyntaxError:
+        tree = None
+    if tree is not None and _is_real_python_ast(tree):
+        return stripped
+
+    lines = stripped.splitlines()
+    first_def_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if _CRITIC_HEADER_RE.match(line):
+            continue
+        if first_def_idx is None and re.match(r"^\s*(?:async\s+)?def\s+[a-zA-Z_]\w*\s*\(", line):
+            first_def_idx = idx
+        if not _UNFENCED_CODE_START_RE.match(line):
+            continue
+        candidate = "\n".join(lines[idx:]).strip()
+        try:
+            cand_tree = ast.parse(candidate)
+        except SyntaxError:
+            continue
+        if _is_real_python_ast(cand_tree):
+            return candidate
+
+    if first_def_idx is not None:
+        return "\n".join(lines[first_def_idx:]).strip()
+    return None
+
+
+def _is_json_literal_block(body: str) -> bool:
+    """Return True if a fenced body is a pure JSON object or array rather than Python code."""
+    stripped = body.lstrip()
+    if not stripped.startswith(("{", "[")):
+        return False
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(parsed, (dict, list))
+
+
+def _extract_fenced_python_from_prose(text: str) -> str | None:
+    """Strictly extract a Python or unlabeled code fence from Q&A prose (never non-Python fences)."""
+    explicit_py: str | None = None
+    unlabeled: str | None = None
+    last_end = 0
+
+    for match in _FENCED_BLOCK_RE.finditer(text):
+        last_end = match.end()
+        lang = match.group(1).strip().lower()
+        body = match.group(2).strip()
+        if not body or lang in NON_PYTHON_FENCE_LANGS:
+            continue
+        if lang in PYTHON_FENCE_LANGS:
+            if explicit_py is None:
+                explicit_py = body
+        elif lang == "" and unlabeled is None and not _is_json_literal_block(body):
+            unlabeled = body
+
+    tail = text[last_end:]
+    unclosed = _UNCLOSED_ANY_FENCE_RE.search(tail)
+    if unclosed:
+        lang = unclosed.group(1).strip().lower()
+        body = unclosed.group(2).strip()
+        if body and lang not in NON_PYTHON_FENCE_LANGS:
+            if lang in PYTHON_FENCE_LANGS and explicit_py is None:
+                explicit_py = body
+            elif lang == "" and unlabeled is None and not _is_json_literal_block(body):
+                unlabeled = body
+
+    return explicit_py or unlabeled
 
 
 def extract_code_and_tests(text: str) -> tuple[str | None, str | None]:
-    """Extract implementation code and self-tests from fenced Markdown blocks."""
-    code_block: str | None = None
-    tests_block: str | None = None
+    """Extract implementation code and self-tests from fenced Markdown blocks or raw Python."""
+    py_blocks: list[str] = []
+    unlabeled_blocks: list[str] = []
+    explicit_tests: str | None = None
+    saw_any_fence = False
+    last_end = 0
 
-    for lang, body in _FENCED_BLOCK_RE.findall(text):
-        cleaned = body.strip()
+    for match in _FENCED_BLOCK_RE.finditer(text):
+        saw_any_fence = True
+        last_end = match.end()
+        lang = match.group(1).strip().lower()
+        cleaned = match.group(2).strip()
         if not cleaned:
             continue
-        lang_lower = lang.lower()
-        if lang_lower in {"tests", "test"}:
-            if tests_block is None:
-                tests_block = cleaned
-        elif code_block is None:
-            code_block = cleaned
-        elif tests_block is None:
-            tests_block = cleaned
+        if lang in {"tests", "test"}:
+            if explicit_tests is None:
+                explicit_tests = cleaned
+        elif lang in NON_PYTHON_FENCE_LANGS:
+            continue
+        elif lang in PYTHON_FENCE_LANGS:
+            py_blocks.append(cleaned)
+        elif lang == "":
+            unlabeled_blocks.append(cleaned)
 
-    if code_block is None:
-        unclosed = _UNCLOSED_FENCE_RE.search(text)
-        if unclosed and unclosed.group(1).strip():
-            code_block = unclosed.group(1).strip()
-        elif "def " in text:
-            code_block = extract_python_code(text)
+    tail = text[last_end:]
+    unclosed = _UNCLOSED_ANY_FENCE_RE.search(tail)
+    if unclosed:
+        saw_any_fence = True
+        lang = unclosed.group(1).strip().lower()
+        cleaned = unclosed.group(2).strip()
+        if cleaned:
+            if lang in {"tests", "test"}:
+                if explicit_tests is None:
+                    explicit_tests = cleaned
+            elif lang in PYTHON_FENCE_LANGS:
+                py_blocks.append(cleaned)
+            elif lang == "":
+                unlabeled_blocks.append(cleaned)
+
+    code_block: str | None = None
+    tests_block: str | None = explicit_tests
+
+    if py_blocks:
+        code_block = py_blocks[0]
+        if tests_block is None:
+            if len(py_blocks) >= 2:
+                tests_block = py_blocks[1]
+            else:
+                for cand in unlabeled_blocks:
+                    if _has_inline_asserts(cand):
+                        tests_block = cand
+                        break
+                    try:
+                        cand_tree = ast.parse(cand)
+                    except SyntaxError:
+                        continue
+                    if _is_real_python_ast(cand_tree):
+                        tests_block = cand
+                        break
+    elif unlabeled_blocks:
+        code_block = unlabeled_blocks[0]
+        if tests_block is None and len(unlabeled_blocks) >= 2:
+            tests_block = unlabeled_blocks[1]
+    elif not saw_any_fence:
+        code_block = _extract_unfenced_python(text)
+
     return code_block, tests_block
 
 
@@ -154,15 +377,62 @@ def _parse_critic_markdown(text: str) -> tuple[bool, list[str], list[str], str |
 
 
 def _extract_json_dict(raw_content: str) -> dict[str, Any] | None:
-    """Parse a JSON object from raw LLM output, unwrapping Markdown fences if present."""
+    """Parse a JSON object from raw LLM output, handling fences and surrounding prose."""
     cleaned = raw_content.strip()
-    if cleaned.startswith("```"):
-        cleaned = extract_python_code(cleaned)
+    if not cleaned:
+        return None
+
     try:
         parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
     except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+        pass
+
+    last_end = 0
+    for match in _FENCED_BLOCK_RE.finditer(cleaned):
+        last_end = match.end()
+        lang = match.group(1).strip().lower()
+        if lang not in {"", "json"}:
+            continue
+        body = match.group(2).strip()
+        if not body:
+            continue
+        try:
+            parsed = json.loads(body)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+
+    tail = cleaned[last_end:]
+    unclosed = _UNCLOSED_ANY_FENCE_RE.search(tail)
+    if unclosed and unclosed.group(1).strip().lower() in {"", "json"}:
+        body = unclosed.group(2).strip()
+        if body:
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                pass
+
+    decoder = json.JSONDecoder()
+    pos = 0
+    while True:
+        start = cleaned.find("{", pos)
+        if start == -1:
+            break
+        try:
+            obj, _end = decoder.raw_decode(cleaned, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        if isinstance(obj, dict):
+            return obj
+        pos = start + 1
+
+    return None
 
 
 def _clamp_score(value: Any, default: float = 0.5) -> float:
@@ -190,15 +460,20 @@ def _parse_qa_payload(raw_content: str) -> tuple[str, str | None, bool, float, l
     data = _extract_json_dict(raw_content)
     if data is not None:
         answer = _str_or_none(data.get("answer")) or raw_content.strip()
-        raw_code = _str_or_none(data.get("code"))
-        code = extract_python_code(raw_code) if raw_code else None
         abstained = bool(data.get("abstained", False))
+        raw_code = _str_or_none(data.get("code"))
+        code: str | None = None
+        if raw_code:
+            extracted = extract_python_code(raw_code)
+            code = extracted or None
+        elif not abstained:
+            code = _extract_fenced_python_from_prose(answer)
         conf = _clamp_score(data.get("confidence_score"), default=0.5)
         untested = _str_list(data.get("untested_areas"))
         return answer, code, abstained, conf, untested
 
     answer = raw_content.strip()
-    code = extract_python_code(answer) if "```" in answer else None
+    code = _extract_fenced_python_from_prose(answer)
     return answer, code, False, 0.5, []
 
 
@@ -208,6 +483,17 @@ def _parses_cleanly(code: str) -> bool:
     except SyntaxError:
         return False
     return True
+
+
+def _has_inline_asserts(code: str | None) -> bool:
+    """Return True if `code` contains at least one executable `assert` statement."""
+    if not code or not code.strip():
+        return False
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return bool(_INLINE_ASSERT_RE.search(code))
+    return any(isinstance(node, ast.Assert) for node in ast.walk(tree))
 
 
 def _has_negative_explanation(text: str) -> bool:
@@ -974,11 +1260,40 @@ class MultiAgentConsensus:
                 )
 
                 revised_answer = _str_or_none(critic_data.get("revised_answer"))
+                revised_raw_code = _str_or_none(critic_data.get("code"))
+                revised_code: str | None = (
+                    extract_python_code(revised_raw_code) or None if revised_raw_code else None
+                )
                 if revised_answer and len(revised_answer) >= 20 and (
                     not agents_agree or critic_abstained
                 ):
                     answer = revised_answer
+                if revised_code is None and revised_answer and not critic_abstained:
+                    revised_code = _extract_fenced_python_from_prose(revised_answer)
                 abstained = critic_abstained
+
+                if revised_code and revised_code != code and not abstained:
+                    revised_used_fake = self._check_fake_api_usage(revised_code, missing_apis)
+                    if not revised_used_fake and not missing_apis:
+                        cand_exec = await self._maybe_run_qa_sandbox(
+                            code=revised_code,
+                            abstained=abstained,
+                            missing_apis=missing_apis,
+                            used_fake_api=revised_used_fake,
+                            on_event=on_event,
+                        )
+                        if (
+                            exec_result is None
+                            or (cand_exec is not None and cand_exec.passed)
+                            or not exec_result.passed
+                        ):
+                            code = revised_code
+                            exec_result = cand_exec
+                            used_fake_api = revised_used_fake
+                        elif exec_result.passed and cand_exec is not None and not cand_exec.passed:
+                            disagreements.append(
+                                "Critic proposed revised code that failed sandbox; kept Generator code."
+                            )
             cr_ms = (time.perf_counter() - t_cr) * 1000.0
             await _emit_step(
                 on_event,
@@ -1088,7 +1403,12 @@ class MultiAgentConsensus:
 
         if agree:
             answer = ans_b or ans_a
-            code = code_b if (ans_b and not used_fake_b) else code_a
+            if code_b and not used_fake_b:
+                code = code_b
+            elif code_a and not used_fake_a:
+                code = code_a
+            else:
+                code = None
             abstained = abs_a and abs_b
             agents_agree = True
             await _emit_step(
@@ -1130,7 +1450,12 @@ class MultiAgentConsensus:
 
             ref_data = _extract_json_dict(ref_resp.content)
             answer = ans_b or ans_a
-            code = code_b if not used_fake_b else None
+            if code_b and not used_fake_b:
+                code = code_b
+            elif code_a and not used_fake_a:
+                code = code_a
+            else:
+                code = None
             abstained = abs_a or abs_b
             resolved = False
 
@@ -1147,6 +1472,14 @@ class MultiAgentConsensus:
                 untested_areas = _merge_unique(
                     untested_areas, _str_list(ref_data.get("untested_areas"))
                 )
+                ref_raw_code = _str_or_none(ref_data.get("code"))
+                ref_code: str | None = (
+                    extract_python_code(ref_raw_code) or None if ref_raw_code else None
+                )
+                if ref_code is None and final_ans and not abstained:
+                    ref_code = _extract_fenced_python_from_prose(final_ans)
+                if ref_code:
+                    code = ref_code
 
             if not disagreements:
                 disagreements = ["Agent A and Agent B disagreed in Round 1 independent answers."]
@@ -1201,13 +1534,7 @@ class MultiAgentConsensus:
         used_fake_api: bool,
         on_event: EventCallback | None,
     ) -> ExecutionResult | None:
-        if (
-            code
-            and not abstained
-            and not missing_apis
-            and not used_fake_api
-            and _parses_cleanly(code)
-        ):
+        if code and not abstained and not missing_apis and not used_fake_api:
             await _emit_step(
                 on_event,
                 node="sandbox",
@@ -1304,15 +1631,21 @@ class MultiAgentConsensus:
                 )
             )
 
+        effective_has_tests = bool(self_tests) or _has_inline_asserts(code)
+
         if not code and not api_results and not untested_areas:
             untested_areas.append("No runtime tool or sandbox verification available for this query.")
-        elif code and not self_tests and "No self-tests provided by generator." not in untested_areas:
+        elif (
+            code
+            and not effective_has_tests
+            and "No self-tests provided by generator." not in untested_areas
+        ):
             untested_areas.append("No self-tests provided by generator.")
 
         confidence_score, confidence = calibrate_confidence(
             has_code=bool(code),
             exec_result=exec_result,
-            has_self_tests=bool(self_tests),
+            has_self_tests=effective_has_tests,
             api_results=api_results,
             used_fake_api_in_code=used_fake_api,
             agents_agree=agents_agree,

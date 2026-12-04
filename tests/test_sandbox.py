@@ -170,3 +170,23 @@ def test_sandbox_enforces_file_size_limit_on_posix() -> None:
     res = run_python_sandbox(code, timeout_seconds=5.0)
     assert res.passed is False
     assert res.exit_code != 0
+
+
+def test_extract_python_code_handles_tags_skips_non_python_and_unclosed() -> None:
+    """extract_python_code must support py/python3/py3, skip non-Python fences, and handle unclosed."""
+    for tag in ("python", "python3", "py", "py3"):
+        md = f"Install first:\n```bash\npip install demo\n```\n```{tag}\nx = 42\nprint(x)\n```"
+        assert extract_python_code(md) == "x = 42\nprint(x)"
+
+    # Explicit Python fence is preferred over an earlier unlabeled fence
+    mixed = "```\nnot python\n```\n```py\ndef ok():\n    return True\n```"
+    assert extract_python_code(mixed) == "def ok():\n    return True"
+
+    # Unclosed Python fence (even after a closed non-Python fence) is extracted cleanly
+    unclosed = "```json\n{\"a\": 1}\n```\n```python3\ndef f(n):\n    return n * 2"
+    assert extract_python_code(unclosed) == "def f(n):\n    return n * 2"
+
+    # Only non-Python fences -> returns empty string rather than non-Python content
+    for non_py in ("json", "text", "txt", "bash", "sh", "yaml", "sql", "console", "output"):
+        only_non_py = f"```{non_py}\nsome non-python content\n```"
+        assert extract_python_code(only_non_py) == ""
