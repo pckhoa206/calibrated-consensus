@@ -842,12 +842,12 @@ def build_demo() -> gr.Blocks:
                     open=False,
                     elem_classes=["cc-settings-acc"],
                 ) as settings_acc:
-                    provider_dd = gr.Dropdown(
+                    provider_dd = gr.Radio(
                         label="Nhà cung cấp (Provider)",
                         choices=_PROVIDER_CHOICES,
                         value="hf_local",
                         interactive=True,
-                        filterable=False,
+                        elem_classes=["cc-mode-radio"],
                     )
                     with gr.Row():
                         model_tb = gr.Textbox(

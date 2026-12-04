@@ -363,6 +363,7 @@ def test_app_ui_design_tokens_and_motion_rules() -> None:
     assert "cc-mode-radio" in app_src
     assert "mode_dd = gr.Radio(" in app_src
     assert "cmp_mode = gr.Radio(" in app_src
-    assert "filterable=False" in app_src
+    assert "provider_dd = gr.Radio(" in app_src
+    assert "gr.Dropdown(" not in app_src
     assert "transform: none;" in app_src
     assert "button_shadow" not in app_src
