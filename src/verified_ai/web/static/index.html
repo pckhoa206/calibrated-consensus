@@ -2994,12 +2994,7 @@
           for (const item of disagreements) {
             const row = el("div", "drawer-row");
             row.appendChild(el("span", "drawer-dot"));
-            const textWrap = el("div", "");
-            textWrap.appendChild(el("div", "", humanizeDisagreement(item)));
-            if (humanizeDisagreement(item) !== item) {
-              textWrap.appendChild(el("div", "drawer-muted", item));
-            }
-            row.appendChild(textWrap);
+            row.appendChild(el("div", "", humanizeDisagreement(item)));
             disSec.appendChild(row);
           }
         }

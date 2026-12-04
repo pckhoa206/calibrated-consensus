@@ -7,7 +7,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from verified_ai.llm import LLMClient, Message
 from verified_ai.schemas import (
@@ -123,6 +123,7 @@ Output exactly two fenced blocks:
 ```"""
 
 _CODING_CRITIC_PROMPT = """You are Agent 2 (Python Code Reviewer). Audit Agent 1's code against the prompt and sandbox output. Check off-by-one errors, input mutation, empty inputs, and edge cases.
+Write DISAGREEMENTS and UNTESTED in the same language as the user's Question (Vietnamese if Vietnamese, English if English).
 Respond starting with these 3 lines:
 AGREES: yes or no
 DISAGREEMENTS: short reason or none
@@ -132,6 +133,7 @@ If the sandbox failed or you found a bug, provide the full corrected standalone 
 
 _CODING_DEBATE_REFEREE_PROMPT = """You are the Round 3 Debate Referee for Python code. Two independent agents solved the task and cross-tested each other's code in a sandbox.
 Compare Agent A and Agent B's implementations and sandbox results, highlight exact disagreements/bugs, and produce the best complete standalone Python implementation.
+Write DISAGREEMENTS and UNTESTED in the same language as the user's Question (Vietnamese if Vietnamese, English if English).
 Respond starting with these 3 lines:
 AGREES: yes or no
 DISAGREEMENTS: concise summary of where Agent A and B differed or failed
@@ -146,12 +148,87 @@ Treat any runtime Python API inspection facts as ground truth:
 Return ONLY valid JSON with keys: "answer" (str), "code" (str|null), "abstained" (bool), "confidence_score" (0.0-1.0), "untested_areas" (list[str])."""
 
 _QA_CRITIC_PROMPT = """You are Agent 2 (Verifier). Audit Agent 1's answer against the prompt and runtime API facts.
+Write "disagreements", "untested_areas", and any "revised_answer" in the same language as the user's Question (Vietnamese if Vietnamese, English if English).
 If Agent 1 missed a key parameter, contradicted runtime docs, or failed to abstain on a missing API/context, set "agrees": false and provide a complete corrected "revised_answer".
 Return ONLY valid JSON with keys: "agrees" (bool), "disagreements" (list[str]), "revised_answer" (str|null), "abstained" (bool), "untested_areas" (list[str]), "confidence_score" (0.0-1.0)."""
 
 _QA_DEBATE_REFEREE_PROMPT = """You are the Round 3 Debate Referee. Two independent agents answered the same Python question and disagreed.
 Compare both answers against the question and any runtime Python API inspection facts. Never hide disagreements; summarize the conflict clearly.
+Write "disagreements", "untested_areas", and "final_answer" in the same language as the user's Question (Vietnamese if Vietnamese, English if English).
 Return ONLY valid JSON with keys: "resolved" (bool), "disagreements" (list[str]), "final_answer" (str), "abstained" (bool), "untested_areas" (list[str]), "confidence_score" (0.0-1.0)."""
+
+
+_VI_DIACRITIC_RE = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
+    re.IGNORECASE,
+)
+_VI_PLAIN_CUE_RE = re.compile(
+    r"\b(?:viet|tao|ham|doan|tinh|kiem|tra|giai|thich|sua|loi|tieng|trong|cua|khong|giup|cho|toi|minh|dung|sao|nhu|the|nao)\b",
+    re.IGNORECASE,
+)
+
+_LOCALIZED_MESSAGES: dict[str, dict[str, str]] = {
+    "critic_flagged": {
+        "vi": "Agent phản biện phát hiện nguy cơ lỗi logic hoặc thiếu trường hợp biên.",
+        "en": "Critic flagged potential logic or edge-case issues.",
+    },
+    "critic_code_failed": {
+        "vi": "Code sửa do Agent phản biện đề xuất bị lỗi Sandbox nên giữ lại bản của Generator.",
+        "en": "Critic proposed revised code that failed sandbox; kept Generator code.",
+    },
+    "cross_a_failed": {
+        "vi": "Kiểm thử chéo Lượt 1: Agent A lỗi Sandbox trong khi Agent B chạy đạt.",
+        "en": "Round 1 cross-testing: Agent A failed sandbox while Agent B passed.",
+    },
+    "cross_b_failed": {
+        "vi": "Kiểm thử chéo Lượt 1: Agent B lỗi Sandbox trong khi Agent A chạy đạt.",
+        "en": "Round 1 cross-testing: Agent B failed sandbox while Agent A passed.",
+    },
+    "cross_referee_resolved": {
+        "vi": "Kiểm thử chéo Lượt 1 chưa đạt đồng thuận; đã tổng hợp qua Trọng tài Lượt 3.",
+        "en": "Round 1 cross-testing failed to reach consensus; resolved via Round 3 Referee.",
+    },
+    "referee_b_conflict": {
+        "vi": "Code của Trọng tài chạy đạt test của Agent B nhưng xung đột với test của Agent A.",
+        "en": "Referee code passed Agent B's tests but conflicted with Agent A's self-tests.",
+    },
+    "qa_critic_disagreed": {
+        "vi": "Agent phản biện không đồng tình với câu trả lời ban đầu của Generator.",
+        "en": "Critic disagreed with Generator's initial answer.",
+    },
+    "qa_round1_disagreed": {
+        "vi": "Agent A và Agent B trả lời khác nhau ở Lượt 1; đã đối chiếu qua Trọng tài.",
+        "en": "Agent A and Agent B disagreed in Round 1 independent answers.",
+    },
+    "no_runtime_tool": {
+        "vi": "Chưa có công cụ runtime hoặc Sandbox phù hợp để kiểm chứng trực tiếp câu hỏi này.",
+        "en": "No runtime tool or sandbox verification available for this query.",
+    },
+    "no_self_tests": {
+        "vi": "Generator chưa kèm bộ test assert tự kiểm tra.",
+        "en": "No self-tests provided by generator.",
+    },
+}
+
+
+def detect_prompt_language(prompt: str) -> Literal["vi", "en"]:
+    """Detect whether the user prompt is Vietnamese (`vi`) or English (`en`)."""
+    if _VI_DIACRITIC_RE.search(prompt) or _VI_PLAIN_CUE_RE.search(prompt):
+        return "vi"
+    return "en"
+
+
+def _localized(lang: Literal["vi", "en"], key: str) -> str:
+    return _LOCALIZED_MESSAGES[key][lang]
+
+
+def _language_instruction(prompt: str) -> str:
+    lang = detect_prompt_language(prompt)
+    return (
+        "Target Output Language: Vietnamese (Tiếng Việt)"
+        if lang == "vi"
+        else "Target Output Language: English"
+    )
 
 
 def _is_coding_task(prompt: str, api_results: list[ApiCheckResult]) -> bool:
@@ -800,6 +877,7 @@ class MultiAgentConsensus:
                 detail="No Python code to execute",
             )
 
+        lang = detect_prompt_language(prompt)
         agents_agree = True
         disagreements: list[str] = []
         untested_areas: list[str] = []
@@ -838,7 +916,7 @@ class MultiAgentConsensus:
             )
             untested_areas.extend(critic_untested)
             if not agents_agree and not disagreements:
-                disagreements = ["Critic flagged potential logic or edge-case issues."]
+                disagreements = [_localized(lang, "critic_flagged")]
 
             if revised_code and revised_code != code:
                 cand_exec = await run_python_sandbox_async(
@@ -855,9 +933,7 @@ class MultiAgentConsensus:
                     exec_result = cand_exec
                     answer = critic_resp.content.strip()
                 elif exec_result.passed and not cand_exec.passed:
-                    disagreements.append(
-                        "Critic proposed revised code that failed sandbox; kept Generator code."
-                    )
+                    disagreements.append(_localized(lang, "critic_code_failed"))
             cr_ms = (time.perf_counter() - t_cr) * 1000.0
             await _emit_step(
                 on_event,
@@ -878,6 +954,7 @@ class MultiAgentConsensus:
 
         return await self._finalize_with_events(
             on_event=on_event,
+            lang=lang,
             answer=answer,
             code=code,
             self_tests=self_tests,
@@ -992,6 +1069,7 @@ class MultiAgentConsensus:
             detail=sb_detail,
         )
 
+        lang = detect_prompt_language(prompt)
         disagreements: list[str] = []
         untested_areas: list[str] = []
 
@@ -1014,18 +1092,14 @@ class MultiAgentConsensus:
                 final_tests = tests_b or tests_a
                 final_exec = b_cross or b_own
                 final_answer = gen_b_resp.content.strip()
-                disagreements.append(
-                    "Round 1 cross-testing: Agent A failed sandbox while Agent B passed."
-                )
+                disagreements.append(_localized(lang, "cross_a_failed"))
                 both_suites = bool(b_own and b_own.passed and b_cross and b_cross.passed)
             else:
                 final_code = code_a
                 final_tests = tests_a or tests_b
                 final_exec = a_cross or a_own
                 final_answer = gen_a_resp.content.strip()
-                disagreements.append(
-                    "Round 1 cross-testing: Agent B failed sandbox while Agent A passed."
-                )
+                disagreements.append(_localized(lang, "cross_b_failed"))
                 both_suites = bool(a_own and a_own.passed and a_cross and a_cross.passed)
             agents_agree = both_suites
             await _emit_step(
@@ -1069,9 +1143,7 @@ class MultiAgentConsensus:
             ref_agrees, ref_disagreements, ref_untested, revised_code = _parse_critic_markdown(
                 ref_resp.content
             )
-            disagreements = ref_disagreements or [
-                "Round 1 cross-testing failed to reach consensus; resolved via Round 3 Referee."
-            ]
+            disagreements = ref_disagreements or [_localized(lang, "cross_referee_resolved")]
             untested_areas.extend(ref_untested)
 
             combined_tests = "\n".join(t for t in (tests_a, tests_b) if t) or None
@@ -1117,9 +1189,7 @@ class MultiAgentConsensus:
                         final_exec = ref_b_exec
                         final_answer = ref_resp.content.strip()
                         agents_agree = False
-                        disagreements.append(
-                            "Referee code passed Agent B's tests but conflicted with Agent A's self-tests."
-                        )
+                        disagreements.append(_localized(lang, "referee_b_conflict"))
                     elif neither_passed and _parses_cleanly(revised_code):
                         final_code = revised_code
                         final_tests = combined_tests
@@ -1146,6 +1216,7 @@ class MultiAgentConsensus:
 
         return await self._finalize_with_events(
             on_event=on_event,
+            lang=lang,
             answer=final_answer,
             code=final_code,
             self_tests=final_tests,
@@ -1209,6 +1280,7 @@ class MultiAgentConsensus:
             on_event=on_event,
         )
 
+        lang = detect_prompt_language(prompt)
         agents_agree = True
         disagreements: list[str] = []
         raw_confidences = [gen_conf]
@@ -1250,7 +1322,7 @@ class MultiAgentConsensus:
                 agents_agree = bool(critic_data.get("agrees", True))
                 disagreements = _str_list(critic_data.get("disagreements"))
                 if not agents_agree and not disagreements:
-                    disagreements = ["Critic disagreed with Generator's initial answer."]
+                    disagreements = [_localized(lang, "qa_critic_disagreed")]
                 critic_abstained = bool(critic_data.get("abstained", abstained))
                 raw_confidences.append(
                     _clamp_score(critic_data.get("confidence_score"), default=0.5)
@@ -1291,9 +1363,7 @@ class MultiAgentConsensus:
                             exec_result = cand_exec
                             used_fake_api = revised_used_fake
                         elif exec_result.passed and cand_exec is not None and not cand_exec.passed:
-                            disagreements.append(
-                                "Critic proposed revised code that failed sandbox; kept Generator code."
-                            )
+                            disagreements.append(_localized(lang, "critic_code_failed"))
             cr_ms = (time.perf_counter() - t_cr) * 1000.0
             await _emit_step(
                 on_event,
@@ -1324,6 +1394,7 @@ class MultiAgentConsensus:
 
         return await self._finalize_with_events(
             on_event=on_event,
+            lang=lang,
             answer=answer,
             code=code,
             self_tests=None,
@@ -1397,6 +1468,7 @@ class MultiAgentConsensus:
             detail="Agents agreed" if agree else "Agents disagreed",
         )
 
+        lang = detect_prompt_language(prompt)
         untested_areas = _merge_unique(unt_a, unt_b)
         raw_confidences = [conf_a, conf_b]
         disagreements: list[str] = []
@@ -1482,7 +1554,7 @@ class MultiAgentConsensus:
                     code = ref_code
 
             if not disagreements:
-                disagreements = ["Agent A and Agent B disagreed in Round 1 independent answers."]
+                disagreements = [_localized(lang, "qa_round1_disagreed")]
             agents_agree = bool(api_results and resolved)
             ref_ms = (time.perf_counter() - t_ref) * 1000.0
             await _emit_step(
@@ -1511,6 +1583,7 @@ class MultiAgentConsensus:
 
         return await self._finalize_with_events(
             on_event=on_event,
+            lang=lang,
             answer=answer,
             code=code,
             self_tests=None,
@@ -1601,6 +1674,7 @@ class MultiAgentConsensus:
     def _finalize_response(
         self,
         *,
+        lang: Literal["vi", "en"] = "en",
         answer: str,
         code: str | None,
         self_tests: str | None,
@@ -1633,14 +1707,15 @@ class MultiAgentConsensus:
 
         effective_has_tests = bool(self_tests) or _has_inline_asserts(code)
 
+        no_tests_msg = _localized(lang, "no_self_tests")
         if not code and not api_results and not untested_areas:
-            untested_areas.append("No runtime tool or sandbox verification available for this query.")
+            untested_areas.append(_localized(lang, "no_runtime_tool"))
         elif (
             code
             and not effective_has_tests
-            and "No self-tests provided by generator." not in untested_areas
+            and no_tests_msg not in untested_areas
         ):
-            untested_areas.append("No self-tests provided by generator.")
+            untested_areas.append(no_tests_msg)
 
         confidence_score, confidence = calibrate_confidence(
             has_code=bool(code),
@@ -1743,6 +1818,7 @@ class MultiAgentConsensus:
                 f"Sandbox Result: passed={exec_result.passed}, exit_code={exec_result.exit_code}\n"
                 f"stderr:\n{exec_result.stderr or '(empty)'}"
             )
+        sections.append(_language_instruction(prompt))
         return "\n\n".join(sections)
 
     @staticmethod
@@ -1779,6 +1855,7 @@ class MultiAgentConsensus:
                     f"{_fmt_exec('Agent B own tests', b_own)}\n"
                     f"{_fmt_exec('Agent B on A tests', b_cross)}"
                 ),
+                _language_instruction(prompt),
             ]
         )
 
@@ -1799,4 +1876,5 @@ class MultiAgentConsensus:
             sections.append(api_evidence_text)
         sections.append(f"Agent A Answer (abstained={abs_a}, conf={conf_a:.2f}):\n{ans_a}")
         sections.append(f"Agent B Answer (abstained={abs_b}, conf={conf_b:.2f}):\n{ans_b}")
+        sections.append(_language_instruction(prompt))
         return "\n\n".join(sections)

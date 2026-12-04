@@ -9,6 +9,7 @@ from verified_ai.agents.consensus import (
     _extract_json_dict,
     _has_inline_asserts,
     _is_coding_task,
+    detect_prompt_language,
     extract_code_and_tests,
 )
 from verified_ai.eval import Difficulty, EvalCase, EvalCategory, Language, score_case
@@ -767,3 +768,37 @@ def test_inline_assert_single_block_calibrates_verified_without_no_tests_warning
     assert resp.confidence == ConfidenceLevel.VERIFIED
     assert resp.confidence_score == 0.85
     assert "No self-tests provided by generator." not in resp.untested_areas
+
+
+def test_bilingual_disagreement_localization_and_language_directive() -> None:
+    """Vietnamese prompts must trigger Vietnamese disagreement fallbacks and Critic language hints."""
+    assert detect_prompt_language("Viết hàm tính giai thừa") == "vi"
+    assert detect_prompt_language("Viet ham tinh tong hai so") == "vi"
+    assert detect_prompt_language("Write a Python function to reverse a list") == "en"
+
+    # 1. Vietnamese coding debate where Agent A fails sandbox & Agent B passes
+    bad_a = "```python\ndef add(a, b):\n    return a - b\n```\n\n```tests\nassert add(2, 3) == 5\n```"
+    good_b = "```python\ndef add(a, b):\n    return a + b\n```\n\n```tests\nassert add(2, 3) == 5\n```"
+    debate_agent = MultiAgentConsensus(
+        _QueuedFakeClient([bad_a], expect_json_mode=False),
+        _QueuedFakeClient([good_b], expect_json_mode=False),
+        mode=VerificationMode.DEEP,
+    )
+    vi_resp = asyncio.run(debate_agent.run("Viết hàm Python cộng 2 số"))
+    assert vi_resp.disagreements == [
+        "Kiểm thử chéo Lượt 1: Agent A lỗi Sandbox trong khi Agent B chạy đạt."
+    ]
+
+    # 2. Critic prompt includes explicit Target Output Language matching user prompt
+    critic = _QueuedFakeClient(
+        ["AGREES: no\nDISAGREEMENTS: Thiếu kiểm tra số âm\nUNTESTED: none"],
+        expect_json_mode=False,
+    )
+    std_agent = MultiAgentConsensus(
+        _QueuedFakeClient([bad_a], expect_json_mode=False),
+        critic,
+        mode=VerificationMode.STANDARD,
+    )
+    std_resp = asyncio.run(std_agent.run("Viết hàm Python cộng 2 số"))
+    assert "Target Output Language: Vietnamese" in critic.prompts[0][1].content
+    assert std_resp.disagreements == ["Thiếu kiểm tra số âm"]
